@@ -23,25 +23,34 @@
           <option value="lud-gu">ગુજરાતી</option>
           <option value="en">English</option>
         </select>
-        <button id="guideBtn" class="icon-btn accent-outline" title="Tajweed & Makharij Guide">📘</button>
+        <button id="guideBtn" class="icon-btn accent-outline" title="Makharij & Tajweed Guide">📘</button>
         <button id="fontMinus" class="icon-btn" title="Smaller text">A-</button>
         <button id="fontPlus" class="icon-btn" title="Larger text">A+</button>
         <button id="themeToggle" class="icon-btn" title="Day/Night">☾</button>
-        <button id="diagBtn" class="icon-btn" title="Engine Status & Reset">⚙</button>
+        <button id="diagBtn" class="icon-btn" title="Diagnostics & Reset">⚙</button>
       </div>
     </header>
 
+    <!-- Clear 3-Tab Mode Selector -->
+    <nav class="mode-tabs" aria-label="Practice Mode">
+      <button type="button" class="mode-tab active" data-mode="surah" id="tabModeSurah">📖 <span id="lblTabSurah">سورت مشق (مضبوط چیک)</span></button>
+      <button type="button" class="mode-tab" data-mode="free" id="tabModeFree">🕌 <span id="lblTabFree">آزاد تلاوت</span></button>
+      <button type="button" class="mode-tab" data-mode="audio" id="tabModeAudio">🎧 <span id="lblTabAudio">میری آڈیو چیک</span></button>
+    </nav>
+
+    <!-- Primary Passage & Sensitivity Toolbar -->
     <section class="toolbar">
       <select id="surahSelect" aria-label="Surah"></select>
-      <select id="sessionModeSelect" aria-label="Session Mode">
-        <option value="free" id="optModeFree">آزاد تلاوت (کوئی بھی سورت)</option>
-        <option value="surah" id="optModeSurah">آج سورت (مضبوط چیک)</option>
-      </select>
-      <div id="ayahRangeBox" class="range-box hidden">
+      <div id="ayahRangeBox" class="range-box">
         <label class="range-lbl"><span id="lblFromAyah">آیت:</span> <input type="number" id="fromAyahInput" min="1" value="1" /></label>
         <span>–</span>
         <label class="range-lbl"><input type="number" id="toAyahInput" min="1" value="7" /></label>
       </div>
+      <select id="sensitivitySelect" aria-label="AI Sensitivity">
+        <option value="sensitive" id="optSensSensitive">زیادہ حساس (سیکھوا ماٹے)</option>
+        <option value="balanced" id="optSensBalanced">متوازن چیک</option>
+        <option value="strict" id="optSensStrict">صرف بڑی غلطیاں</option>
+      </select>
     </section>
 
     <section class="toolbar compact-toolbar">
@@ -57,11 +66,14 @@
         <input type="checkbox" id="hifzToggle" />
         <span id="lblHifzMode">حفظ موڈ</span>
       </label>
+      <label class="pill-toggle">
+        <input type="checkbox" id="chimeToggle" checked />
+        <span id="lblChime">غلطی الرٹ</span>
+      </label>
       <button id="reviewBtn" class="pill-btn hidden"></button>
-      <button id="ownAudioBtn" class="pill-btn">🎧 <span id="lblOwnAudio">اپنی آڈیو</span></button>
     </section>
 
-    <!-- User-Side Own Audio Panel -->
+    <!-- Uploaded Audio Analyzer & 0ms Instant Sync Player -->
     <section id="ownAudioPanel" class="panel hidden">
       <div class="panel-row">
         <label class="file-btn">
@@ -70,23 +82,43 @@
         </label>
         <span id="localAudioName" class="muted"></span>
       </div>
+
+      <div id="audioModeRow" class="panel-row hidden">
+        <label class="pill-toggle">
+          <input type="checkbox" id="audioMatchSurahToggle" checked />
+          <span id="lblAudioMatchSurah">کھُلی ہوئی سورت سی ملاوی نے غلطیاں پکڑو (2× بہتر)</span>
+        </label>
+      </div>
+
       <audio id="localAudioEl" controls class="full-audio hidden"></audio>
+
       <div id="localAudioControls" class="panel-row hidden">
+        <button id="scanPlayAudioBtn" class="mini-btn accent">⚡ <span id="lblScanPlay">فوری فالو + غلطی چیک</span></button>
+        <button id="stopScanBtn" class="mini-btn danger hidden">⏹ <span id="lblStopScan">بند کرو</span></button>
         <button id="skipBackBtn" class="mini-btn">-5s</button>
         <button id="skipFwdBtn" class="mini-btn">+5s</button>
         <button id="speedBtn" class="mini-btn">1.0x</button>
         <button id="loopABtn" class="mini-btn">A</button>
         <button id="loopBBtn" class="mini-btn">B</button>
         <button id="loopClearBtn" class="mini-btn">✕ Loop</button>
-        <button id="autoFollowAudioBtn" class="mini-btn accent">✨ <span id="lblAutoFollow">آڈیو فالو کرو</span></button>
       </div>
+
+      <div id="scanProgressWrap" class="scan-progress hidden">
+        <div class="status-row">
+          <span id="scanProgressText" class="muted"></span>
+          <strong id="scanMistakeCount"></strong>
+        </div>
+        <div class="progress-track"><div id="scanProgressFill" class="progress-fill"></div></div>
+      </div>
+
       <div id="syncControlRow" class="panel-row hidden">
         <label class="sync-label">
-          <span id="lblSyncOffset">آڈیو سِنک:</span>
-          <input type="range" id="syncDelaySlider" min="0" max="1.2" step="0.05" value="0.55" />
-          <strong id="syncDelayVal">0.55s</strong>
+          <span id="lblSyncOffset">ہائی لائٹ ٹائمنگ:</span>
+          <input type="range" id="syncLeadSlider" min="-400" max="600" step="25" value="150" />
+          <strong id="syncLeadVal">+150ms</strong>
         </label>
       </div>
+
       <div class="panel-row">
         <small id="lblCdnReciter" class="muted">آیت سُنوا ماٹے قاری:</small>
         <select id="reciterSelect">
@@ -98,7 +130,17 @@
       </div>
     </section>
 
-    <!-- Status / Error Recovery Banner -->
+    <!-- Live Non-Blocking Mistake Toast -->
+    <div id="liveToast" class="live-toast hidden" role="status" aria-live="polite">
+      <div class="live-toast-body">
+        <strong id="liveToastTitle"></strong>
+        <span id="liveToastTip"></span>
+      </div>
+      <button id="liveToastOpenBtn" class="mini-btn accent">👁</button>
+      <button id="liveToastCloseBtn" class="icon-btn">✕</button>
+    </div>
+
+    <!-- Status / Model Download / Error Recovery Banner -->
     <div id="statusBar" class="status-bar hidden">
       <div class="status-row">
         <span id="statusText"></span>
@@ -127,12 +169,14 @@
       <div id="coachWordPreview" class="coach-word-preview hidden" dir="rtl" lang="ar"></div>
       <div id="coachItems" class="coach-items"></div>
       <div class="coach-actions">
-        <button id="coachListenBtn" class="mini-btn accent">🔊 <span id="lblListenAyah">آیت سُنو</span></button>
+        <button id="coachJumpAudioBtn" class="mini-btn hidden">▶ <span id="lblHearInAudio">اپنی آڈیو ما سُنو</span></button>
+        <button id="coachPracticeAyahBtn" class="mini-btn">🎯 <span id="lblPracticeAyah">آ آیت نی مشق</span></button>
+        <button id="coachListenBtn" class="mini-btn accent">🔊 <span id="lblListenAyah">قاری سُنو</span></button>
         <button id="coachDismissBtn" class="mini-btn">✓</button>
       </div>
     </aside>
 
-    <!-- Review & Session Corrections Drawer -->
+    <!-- Review, Session Corrections & Session Summary Drawer -->
     <aside id="listDrawer" class="coach-drawer hidden" role="dialog" aria-live="polite">
       <div class="coach-head">
         <strong id="listDrawerTitle"></strong>
@@ -141,10 +185,11 @@
           <button id="listCloseBtn" class="icon-btn">✕</button>
         </div>
       </div>
+      <div id="listDrawerSummary" class="session-summary hidden"></div>
       <div id="listDrawerBody" class="list-drawer-body"></div>
     </aside>
 
-    <!-- Comprehensive Makharij, Ahkam, Sifat & Principles Guide Modal -->
+    <!-- Comprehensive Makharij, Sifat, Ahkam & Principles Guide Modal -->
     <div id="guideModal" class="modal-backdrop hidden" role="dialog" aria-modal="true">
       <div class="modal-sheet">
         <div class="coach-head">
@@ -172,10 +217,15 @@
       </div>
     </div>
 
-    <!-- Sticky Bottom Recite Bar -->
+    <!-- Sticky Bottom Recite Bar with Live Mic Level Meter -->
     <footer class="mic-bar">
       <div class="mic-info">
-        <span id="trackerState" class="state-chip"></span>
+        <div class="mic-state-row">
+          <span id="trackerState" class="state-chip"></span>
+          <div id="micMeterWrap" class="mic-meter hidden" title="Mic input level">
+            <div id="micMeterBar" class="mic-meter-bar"></div>
+          </div>
+        </div>
         <div class="mic-badges">
           <button id="mistakeCounterBtn" class="corrections-pill hidden"></button>
           <span id="suspectedChip" class="suspected-pill hidden"></span>

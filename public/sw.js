@@ -1,4 +1,4 @@
-const CACHE = "tilawa-lud-shell-v3";
+const CACHE = "tilawa-lud-shell-v4";
 
 self.addEventListener("install", (e) => {
   self.skipWaiting();
@@ -24,10 +24,8 @@ self.addEventListener("fetch", (e) => {
   if (req.method !== "GET") return;
   const url = new URL(req.url);
 
-  // Never intercept Tilawa's own model / WASM cache requests
   if (url.hostname === "tilawa.dev") return;
 
-  // Cache-first for Quran text & Tajweed API responses
   if (url.hostname === "api.alquran.cloud") {
     e.respondWith(
       caches.open(CACHE).then(async (c) => {
@@ -48,7 +46,6 @@ self.addEventListener("fetch", (e) => {
     return;
   }
 
-  // Network-first for same-origin HTML/JS/CSS so redeploys never serve mismatched chunks
   if (url.origin === self.location.origin) {
     e.respondWith(
       fetch(req)
