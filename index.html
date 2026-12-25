@@ -40,6 +40,10 @@
         <span id="lblPronMode">تجوید و مخارج چیک</span>
       </label>
       <label class="pill-toggle">
+        <input type="checkbox" id="lockSurahToggle" checked />
+        <span id="lblLockSurah">آج سورت (تیز فالو)</span>
+      </label>
+      <label class="pill-toggle">
         <input type="checkbox" id="hifzToggle" />
         <span id="lblHifzMode">حفظ موڈ</span>
       </label>
@@ -64,6 +68,13 @@
         <button id="loopBBtn" class="mini-btn">B</button>
         <button id="loopClearBtn" class="mini-btn">✕ Loop</button>
         <button id="autoFollowAudioBtn" class="mini-btn accent">✨ <span id="lblAutoFollow">آڈیو فالو کرو</span></button>
+      </div>
+      <div id="syncControlRow" class="panel-row hidden">
+        <label class="sync-label">
+          <span id="lblSyncOffset">آڈیو سِنک:</span>
+          <input type="range" id="syncDelaySlider" min="0" max="1.2" step="0.05" value="0.55" />
+          <strong id="syncDelayVal">0.55s</strong>
+        </label>
       </div>
       <div class="panel-row">
         <small id="lblCdnReciter" class="muted">آیت سُنوا ماٹے قاری:</small>
@@ -90,24 +101,36 @@
       <div class="loading-box" id="loadingMushaf">Loading...</div>
     </main>
 
+    <!-- Whole-Word Tajweed & AI Coaching Drawer -->
     <aside id="coachDrawer" class="coach-drawer hidden" role="dialog" aria-live="polite">
       <div class="coach-head">
         <strong id="coachTitle"></strong>
         <button id="coachClose" class="icon-btn">✕</button>
       </div>
-      <div id="coachBadge" class="coach-badge"></div>
-      <p id="coachTip" class="coach-tip"></p>
-      <div id="coachMaddBar" class="madd-bar hidden"></div>
+      <div id="coachWordPreview" class="coach-word-preview hidden" dir="rtl" lang="ar"></div>
+      <div id="coachItems" class="coach-items"></div>
       <div class="coach-actions">
         <button id="coachListenBtn" class="mini-btn accent">🔊 <span id="lblListenAyah">آیت سُنو</span></button>
         <button id="coachDismissBtn" class="mini-btn">✓</button>
       </div>
     </aside>
 
+    <!-- Review & Session Corrections Drawer -->
+    <aside id="listDrawer" class="coach-drawer hidden" role="dialog" aria-live="polite">
+      <div class="coach-head">
+        <strong id="listDrawerTitle"></strong>
+        <div class="drawer-head-actions">
+          <button id="listClearAllBtn" class="mini-btn danger hidden"></button>
+          <button id="listCloseBtn" class="icon-btn">✕</button>
+        </div>
+      </div>
+      <div id="listDrawerBody" class="list-drawer-body"></div>
+    </aside>
+
     <footer class="mic-bar">
       <div class="mic-info">
         <span id="trackerState" class="state-chip"></span>
-        <span id="mistakeCounter" class="muted"></span>
+        <button id="mistakeCounterBtn" class="corrections-pill hidden"></button>
       </div>
       <button id="reciteBtn" class="recite-btn">
         <span class="mic-ico">🎙</span>

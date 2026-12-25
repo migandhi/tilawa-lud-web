@@ -1,14 +1,14 @@
 import "./style.css";
 import { createTilawa } from "@tilawa/core/web";
 import { I18N, type Lang } from "./i18n";
-import { TAJWEED_RULES, buildTajweedWordsHtml } from "./tajweed";
+import { TAJWEED_RULES, buildTajweedWords, type WordEntry } from "./tajweed";
 import { explainMistake } from "./coaching";
-import { getWeakAyahs, recordWeakAyah } from "./storage";
+import { getWeakAyahs, recordWeakAyah, removeWeakAyah, clearWeakAyahs } from "./storage";
 
 interface AyahData {
   number: number;
   numberInSurah: number;
-  wordsHtml: string[];
+  words: WordEntry[];
 }
 
 interface SurahMeta {
@@ -22,10 +22,14 @@ const state = {
   lang: (localStorage.getItem("tilawa_lang") as Lang) || "lud-ar",
   surah: Number(localStorage.getItem("tilawa_surah")) || 1,
   reciter: localStorage.getItem("tilawa_reciter") || "ar.alafasy",
-  fontSize: Number(localStorage.getItem("tilawa_font")) || 30,
+  fontSize: Number(localStorage.getItem("tilawa_font")) || 32,
   dark: localStorage.getItem("tilawa_dark") === "1",
+  syncDelaySec: Number(localStorage.getItem("tilawa_sync_delay") ?? 0.55),
   surahs: [] as SurahMeta[],
   ayahs: [] as AyahData[],
+  surahCache: new Map<number, AyahData[]>(),
+  loadingSurah: null as number | null,
+  pendingWord: null as { surah: number; ayah: number; word: number } | null,
   tilawa: null as any,
   session: null as any,
   mic: null as any,
@@ -33,6 +37,7 @@ const state = {
   listening: false,
   followingLocalAudio: false,
   mistakesByKey: new Map<string, any>(),
+  wordRulesByKey: new Map<string, { html: string; rules: string[]; globalAyah: number }>(),
   activeCoachGlobalAyah: 1,
   loopA: null as number | null,
   loopB: null as number | null,
@@ -48,30 +53,42 @@ const reciterSelect = $<HTMLSelectElement>("reciterSelect");
 const mushaf = $<HTMLElement>("mushaf");
 const tajweedColorToggle = $<HTMLInputElement>("tajweedColorToggle");
 const pronunciationToggle = $<HTMLInputElement>("pronunciationToggle");
+const lockSurahToggle = $<HTMLInputElement>("lockSurahToggle");
 const hifzToggle = $<HTMLInputElement>("hifzToggle");
 const reciteBtn = $<HTMLButtonElement>("reciteBtn");
 const reciteBtnText = $<HTMLElement>("reciteBtnText");
 const trackerState = $<HTMLElement>("trackerState");
-const mistakeCounter = $<HTMLElement>("mistakeCounter");
+const mistakeCounterBtn = $<HTMLButtonElement>("mistakeCounterBtn");
 const statusBar = $<HTMLElement>("statusBar");
 const statusText = $<HTMLElement>("statusText");
 const progressFill = $<HTMLElement>("progressFill");
 const coachDrawer = $<HTMLElement>("coachDrawer");
+const listDrawer = $<HTMLElement>("listDrawer");
 const cdnAudioEl = $<HTMLAudioElement>("cdnAudioEl");
 const localAudioEl = $<HTMLAudioElement>("localAudioEl");
 const localAudioInput = $<HTMLInputElement>("localAudioInput");
 const localAudioControls = $<HTMLElement>("localAudioControls");
+const syncControlRow = $<HTMLElement>("syncControlRow");
+const syncDelaySlider = $<HTMLInputElement>("syncDelaySlider");
+const syncDelayVal = $<HTMLElement>("syncDelayVal");
 const localAudioName = $<HTMLElement>("localAudioName");
 const autoFollowAudioBtn = $<HTMLButtonElement>("autoFollowAudioBtn");
 const reviewBtn = $<HTMLButtonElement>("reviewBtn");
 
 let audioCtxForLocal: AudioContext | null = null;
 let localMediaSource: MediaElementAudioSourceNode | null = null;
+let localDelayNode: DelayNode | null = null;
+let localSilentGain: GainNode | null = null;
 let localProcessor: ScriptProcessorNode | null = null;
 let localObjectUrl: string | null = null;
 
 function t() {
   return I18N[state.lang];
+}
+
+function surahLabel(num: number): string {
+  const meta = state.surahs.find((s) => s.number === num);
+  return meta ? `${num}. ${meta.name}` : `Surah ${num}`;
 }
 
 function applyLang() {
@@ -80,10 +97,12 @@ function applyLang() {
   $("brandTitle").textContent = s.brand;
   $("lblTajweedColors").textContent = s.tajweedColors;
   $("lblPronMode").textContent = s.pronMode;
+  $("lblLockSurah").textContent = s.lockSurah;
   $("lblHifzMode").textContent = s.hifzMode;
   $("lblOwnAudio").textContent = s.ownAudio;
   $("lblPickAudio").textContent = s.pickAudio;
   $("lblAutoFollow").textContent = state.followingLocalAudio ? s.autoFollowOn : s.autoFollow;
+  $("lblSyncOffset").textContent = s.syncOffset;
   $("lblCdnReciter").textContent = s.cdnReciter;
   $("lblLegendTitle").textContent = s.legendTitle;
   $("lblListenAyah").textContent = s.listenAyah;
@@ -96,17 +115,23 @@ function applyLang() {
 
 function renderLegend() {
   const box = $("legendBody");
-  box.innerHTML = Object.entries(TAJWEED_RULES)
-    .map(
-      ([k, r]) =>
-        `<span class="legend-item" data-tj="${k}"><span class="swatch" style="background:${r.color}"></span>${r.title[state.lang]}</span>`
-    )
+  const keys = ["qalqalah", "ghunna", "ikhfa", "idgham", "iqlab", "madd2", "madd4", "madd6", "mufakkham", "muraqqaq", "jalalat_heavy", "jalalat_light", "silent"];
+  box.innerHTML = keys
+    .map((k) => {
+      const r = TAJWEED_RULES[k];
+      return `<button type="button" class="legend-item" data-legend-rule="${k}"><span class="swatch" style="background:${r.color}"></span>${r.title[state.lang]}</button>`;
+    })
     .join("");
 }
 
 function updateMistakeCounter() {
   const count = state.mistakesByKey.size;
-  mistakeCounter.textContent = count > 0 ? `${t().mistakesLabel} ${count}` : "";
+  if (count > 0) {
+    mistakeCounterBtn.textContent = `${t().correctionsLabel} ${count}`;
+    mistakeCounterBtn.classList.remove("hidden");
+  } else {
+    mistakeCounterBtn.classList.add("hidden");
+  }
 }
 
 function updateReviewBtn() {
@@ -135,11 +160,9 @@ async function fetchSurahList() {
   surahSelect.value = String(state.surah);
 }
 
-async function loadSurah(surahNum: number, scrollToAyah?: number) {
-  state.surah = surahNum;
-  localStorage.setItem("tilawa_surah", String(surahNum));
-  surahSelect.value = String(surahNum);
-  mushaf.innerHTML = `<div class="loading-box">${t().loadingSurah}</div>`;
+async function fetchSurahData(surahNum: number): Promise<AyahData[]> {
+  const hit = state.surahCache.get(surahNum);
+  if (hit) return hit;
 
   const url = `https://api.alquran.cloud/v1/surah/${surahNum}/editions/quran-uthmani,quran-tajweed`;
   const res = await fetch(url);
@@ -147,32 +170,84 @@ async function loadSurah(surahNum: number, scrollToAyah?: number) {
   const uthmaniAyahs = json.data[0].ayahs;
   const tajweedAyahs = json.data[1].ayahs;
 
-  state.ayahs = uthmaniAyahs.map((u: any, i: number) => ({
+  const parsed: AyahData[] = uthmaniAyahs.map((u: any, i: number) => ({
     number: u.number,
     numberInSurah: u.numberInSurah,
-    wordsHtml: buildTajweedWordsHtml(u.text, tajweedAyahs[i].text, surahNum !== 1 && surahNum !== 9 && u.numberInSurah === 1)
+    words: buildTajweedWords(u.text, tajweedAyahs[i].text, surahNum !== 1 && surahNum !== 9 && u.numberInSurah === 1)
   }));
+  state.surahCache.set(surahNum, parsed);
+  return parsed;
+}
 
-  renderMushaf();
-  if (scrollToAyah) {
-    const el = document.querySelector(`[data-ayah-marker="${surahNum}:${scrollToAyah}"]`);
-    el?.scrollIntoView({ behavior: "smooth", block: "center" });
+function prefetchSurah(surahNum: number) {
+  if (surahNum < 1 || surahNum > 114 || state.surahCache.has(surahNum)) return;
+  void fetchSurahData(surahNum).catch(() => {});
+}
+
+async function loadSurah(surahNum: number, scrollToAyah?: number) {
+  if (state.loadingSurah === surahNum) return;
+  state.loadingSurah = surahNum;
+  state.surah = surahNum;
+  localStorage.setItem("tilawa_surah", String(surahNum));
+  surahSelect.value = String(surahNum);
+
+  if (!state.surahCache.has(surahNum)) {
+    mushaf.innerHTML = `<div class="loading-box">${t().loadingSurah}</div>`;
+  }
+
+  try {
+    const ayahs = await fetchSurahData(surahNum);
+    if (state.surah !== surahNum) return;
+    state.ayahs = ayahs;
+    renderMushaf();
+
+    if (state.pendingWord && state.pendingWord.surah === surahNum) {
+      highlightWord(state.pendingWord.surah, state.pendingWord.ayah, state.pendingWord.word);
+      state.pendingWord = null;
+    } else if (scrollToAyah) {
+      const el = document.querySelector(`[data-ayah-marker="${surahNum}:${scrollToAyah}"]`);
+      el?.scrollIntoView({ behavior: "smooth", block: "center" });
+    }
+  } finally {
+    if (state.loadingSurah === surahNum) state.loadingSurah = null;
   }
 }
 
 function renderMushaf() {
+  state.wordRulesByKey.clear();
   const showBasmala = state.surah !== 1 && state.surah !== 9;
   let html = showBasmala ? `<div class="bismillah">بِسْمِ ٱللَّهِ ٱلرَّحْمَـٰنِ ٱلرَّحِيمِ</div>` : "";
 
   for (const a of state.ayahs) {
     html += `<span class="ayah-block">`;
-    a.wordsHtml.forEach((wHtml, idx) => {
+    a.words.forEach((w, idx) => {
       const key = `${state.surah}:${a.numberInSurah}:${idx + 1}`;
-      html += `<span class="qword" data-w="${key}" data-ga="${a.number}">${wHtml}</span> `;
+      state.wordRulesByKey.set(key, { html: w.html, rules: w.rules, globalAyah: a.number });
+      const err = state.mistakesByKey.get(key);
+      const errCls = err ? (explainMistake(err, state.lang).isHifz ? " warn-hifz" : " warn-tajweed") : "";
+      html += `<span class="qword${errCls}" data-w="${key}" data-ga="${a.number}">${w.html}</span> `;
     });
     html += `<span class="ayah-num" data-ayah-marker="${state.surah}:${a.numberInSurah}" data-ga="${a.number}" title="${t().listenAyah}">${a.numberInSurah}</span></span> `;
   }
   mushaf.innerHTML = html;
+}
+
+function highlightWord(surah: number, ayah: number, word: number) {
+  const key = `${surah}:${ayah}:${word}`;
+  const el = document.querySelector(`[data-w="${key}"]`) as HTMLElement | null;
+  if (!el) return;
+  document.querySelectorAll(".qword.active").forEach((prev) => {
+    prev.classList.remove("active");
+    prev.classList.add("passed");
+  });
+  el.classList.add("active");
+  // Fast, low-jitter scroll only when word approaches viewport edge
+  const rect = el.getBoundingClientRect();
+  const topBound = window.innerHeight * 0.22;
+  const bottomBound = window.innerHeight * 0.72;
+  if (rect.top < topBound || rect.bottom > bottomBound) {
+    el.scrollIntoView({ behavior: "auto", block: "center" });
+  }
 }
 
 function playCdnAyah(globalAyah: number, markerEl?: Element | null) {
@@ -186,26 +261,151 @@ cdnAudioEl.addEventListener("ended", () => {
   document.querySelectorAll(".ayah-num.playing").forEach((el) => el.classList.remove("playing"));
 });
 
-function showCoach(title: string, badge: string, tip: string, globalAyah: number, maddSummary?: string) {
-  state.activeCoachGlobalAyah = globalAyah;
-  $("coachTitle").textContent = title;
-  $("coachBadge").textContent = badge;
-  $("coachTip").textContent = tip;
-  const bar = $("coachMaddBar");
-  if (maddSummary) {
-    bar.textContent = maddSummary;
-    bar.classList.remove("hidden");
+function openWordCoachDrawer(key: string) {
+  const info = state.wordRulesByKey.get(key);
+  const aiErr = state.mistakesByKey.get(key);
+  if (!info && !aiErr) return;
+
+  listDrawer.classList.add("hidden");
+  state.activeCoachGlobalAyah = info?.globalAyah ?? 1;
+  $("coachTitle").textContent = t().wordDetails;
+
+  const preview = $("coachWordPreview");
+  if (info) {
+    preview.innerHTML = info.html;
+    preview.classList.remove("hidden");
   } else {
-    bar.classList.add("hidden");
+    preview.classList.add("hidden");
   }
+
+  const cards: string[] = [];
+
+  if (aiErr) {
+    const m = explainMistake(aiErr, state.lang);
+    cards.push(`
+      <div class="coach-card ${m.isHifz ? "is-hifz" : ""}">
+        <div class="coach-card-title"><span>${m.title}</span><span class="coach-badge">${m.badge}</span></div>
+        <p class="coach-tip">${m.tip}</p>
+        ${m.maddSummary ? `<div class="madd-bar">${m.maddSummary}</div>` : ""}
+      </div>
+    `);
+  }
+
+  const rules = info?.rules || [];
+  for (const rKey of rules) {
+    const r = TAJWEED_RULES[rKey];
+    if (!r) continue;
+    cards.push(`
+      <div class="coach-card" style="border-inline-start-color:${r.color}">
+        <div class="coach-card-title"><span class="swatch" style="background:${r.color}"></span><span>${r.title[state.lang]}</span></div>
+        <p class="coach-tip">${r.tip[state.lang]}</p>
+      </div>
+    `);
+  }
+
+  if (cards.length === 0) {
+    cards.push(`<div class="coach-card"><p class="coach-tip">${t().noSpecialRule}</p></div>`);
+  }
+
+  $("coachItems").innerHTML = cards.join("");
   coachDrawer.classList.remove("hidden");
+}
+
+function openRuleInfoDrawer(ruleKey: string) {
+  const r = TAJWEED_RULES[ruleKey];
+  if (!r) return;
+  listDrawer.classList.add("hidden");
+  $("coachTitle").textContent = r.title[state.lang];
+  $("coachWordPreview").classList.add("hidden");
+  $("coachItems").innerHTML = `
+    <div class="coach-card" style="border-inline-start-color:${r.color}">
+      <div class="coach-card-title"><span class="swatch" style="background:${r.color}"></span><span>${r.title[state.lang]}</span></div>
+      <p class="coach-tip">${r.tip[state.lang]}</p>
+    </div>
+  `;
+  coachDrawer.classList.remove("hidden");
+}
+
+function openReviewDrawer() {
+  coachDrawer.classList.add("hidden");
+  const weak = getWeakAyahs();
+  $("listDrawerTitle").textContent = t().reviewTitle;
+  const clearBtn = $("listClearAllBtn");
+  clearBtn.textContent = t().clearAll;
+  clearBtn.classList.toggle("hidden", weak.length === 0);
+  clearBtn.onclick = () => {
+    clearWeakAyahs();
+    updateReviewBtn();
+    openReviewDrawer();
+  };
+
+  const body = $("listDrawerBody");
+  if (weak.length === 0) {
+    body.innerHTML = `<p class="muted">${t().emptyList}</p>`;
+  } else {
+    body.innerHTML = weak
+      .map(
+        (w) => `
+      <div class="list-row">
+        <div class="list-row-info" data-jump-surah="${w.surah}" data-jump-ayah="${w.ayah}">
+          <strong>${surahLabel(w.surah)} — ${w.ayah}</strong>
+          <span class="muted">×${w.count}</span>
+        </div>
+        <div class="list-row-actions">
+          <button class="mini-btn accent" data-jump-surah="${w.surah}" data-jump-ayah="${w.ayah}">${t().goTo}</button>
+          <button class="mini-btn" data-done-surah="${w.surah}" data-done-ayah="${w.ayah}">${t().markDone}</button>
+        </div>
+      </div>`
+      )
+      .join("");
+  }
+  listDrawer.classList.remove("hidden");
+}
+
+function openCorrectionsDrawer() {
+  coachDrawer.classList.add("hidden");
+  $("listDrawerTitle").textContent = t().correctionsTitle;
+  $("listClearAllBtn").classList.add("hidden");
+
+  const entries = Array.from(state.mistakesByKey.entries());
+  const body = $("listDrawerBody");
+  if (entries.length === 0) {
+    body.innerHTML = `<p class="muted">${t().emptyList}</p>`;
+  } else {
+    body.innerHTML = entries
+      .map(([key, ev]) => {
+        const m = explainMistake(ev, state.lang);
+        const [s, a] = key.split(":").map(Number);
+        return `
+      <div class="list-row">
+        <div class="list-row-info" data-open-word="${key}">
+          <strong>${m.title} (${surahLabel(s)}:${a})</strong>
+          <span class="muted">${m.badge}</span>
+        </div>
+        <button class="mini-btn accent" data-open-word="${key}">${t().goTo}</button>
+      </div>`;
+      })
+      .join("");
+  }
+  listDrawer.classList.remove("hidden");
+}
+
+async function isModelLikelyCached(): Promise<boolean> {
+  if (!("caches" in window)) return false;
+  try {
+    const keys = await caches.keys();
+    return keys.some((k) => k.toLowerCase().includes("tilawa") && !k.startsWith("tilawa-lud-shell-"));
+  } catch {
+    return false;
+  }
 }
 
 async function ensureTilawa() {
   if (state.tilawa) return state.tilawa;
   statusBar.classList.remove("hidden");
-  statusText.textContent = t().downloading;
-  progressFill.style.width = "5%";
+  const cached = await isModelLikelyCached();
+  statusText.textContent = cached ? t().loadingCached : t().downloading;
+  progressFill.style.width = cached ? "40%" : "5%";
   try {
     state.tilawa = await createTilawa({
       telemetry: false,
@@ -222,27 +422,29 @@ async function ensureTilawa() {
   }
 }
 
-async function handleEngineEvent(e: any) {
+function handleEngineEvent(e: any) {
   if (e.type === "position") {
     const s = t();
-    if (e.state === "acquiring") trackerState.textContent = s.acquiring;
-    else if (e.state === "ambiguous") trackerState.textContent = s.ambiguous;
-    else if (e.state === "lost") trackerState.textContent = s.lost;
-    else if (e.state === "locked" && e.observed?.[0]?.word) {
+    const topWord = e.observed?.[0]?.word as { surah: number; ayah: number; word: number } | undefined;
+
+    // Pre-fetch candidate Surah in RAM while still acquiring so switching is instant once locked
+    if (topWord && topWord.surah !== state.surah) {
+      prefetchSurah(topWord.surah);
+    }
+
+    if (e.state === "acquiring") {
+      trackerState.textContent = s.acquiring;
+    } else if (e.state === "ambiguous") {
+      trackerState.textContent = s.ambiguous;
+    } else if (e.state === "lost") {
+      trackerState.textContent = s.lost;
+    } else if (e.state === "locked" && topWord) {
       trackerState.textContent = s.locked;
-      const w = e.observed[0].word as { surah: number; ayah: number; word: number };
-      if (w.surah !== state.surah) {
-        await loadSurah(w.surah, w.ayah);
-      }
-      const key = `${w.surah}:${w.ayah}:${w.word}`;
-      const el = document.querySelector(`[data-w="${key}"]`);
-      if (el) {
-        document.querySelectorAll(".qword.active").forEach((prev) => {
-          prev.classList.remove("active");
-          prev.classList.add("passed");
-        });
-        el.classList.add("active");
-        el.scrollIntoView({ behavior: "smooth", block: "center" });
+      if (topWord.surah !== state.surah) {
+        state.pendingWord = topWord;
+        void loadSurah(topWord.surah, topWord.ayah);
+      } else {
+        highlightWord(topWord.surah, topWord.ayah, topWord.word);
       }
     }
   } else if (e.type === "checker" && e.state === "confirmed" && e.location) {
@@ -269,6 +471,9 @@ async function stopAllSessions() {
   if (localProcessor) {
     localProcessor.disconnect();
     localProcessor = null;
+  }
+  if (localDelayNode && audioCtxForLocal) {
+    localDelayNode.delayTime.setValueAtTime(0, audioCtxForLocal.currentTime);
   }
   if (state.session) {
     try { await state.session.end(); } catch {}
@@ -299,11 +504,18 @@ reciteBtn.addEventListener("click", async () => {
     updateMistakeCounter();
     document.querySelectorAll(".qword").forEach((el) => el.classList.remove("active", "passed", "warn-hifz", "warn-tajweed"));
 
-    const session = tilawa.startFreeRecitation({
+    const opts = {
       pronunciation: pronunciationToggle.checked,
-      confirm: { after: "next-word" }
-    });
-    session.subscribe((e: any) => void handleEngineEvent(e));
+      confirm: { after: "next-word" as const }
+    };
+
+    const meta = state.surahs.find((s) => s.number === state.surah);
+    const session =
+      lockSurahToggle.checked && meta
+        ? tilawa.startMemorization({ surah: state.surah, fromAyah: 1, toAyah: meta.numberOfAyahs }, opts)
+        : tilawa.startFreeRecitation(opts);
+
+    session.subscribe((e: any) => handleEngineEvent(e));
     const mic = await tilawa.listen(session);
 
     state.session = session;
@@ -324,6 +536,7 @@ reciteBtn.addEventListener("click", async () => {
   }
 });
 
+// Own Audio Panel + A-B Loop + Synced Auto-Follow
 $("ownAudioBtn").addEventListener("click", () => {
   $("ownAudioPanel").classList.toggle("hidden");
   $("ownAudioBtn").classList.toggle("active");
@@ -338,8 +551,31 @@ localAudioInput.addEventListener("change", () => {
   localAudioName.textContent = file.name;
   localAudioEl.classList.remove("hidden");
   localAudioControls.classList.remove("hidden");
+  syncControlRow.classList.remove("hidden");
   state.loopA = null;
   state.loopB = null;
+});
+
+syncDelaySlider.value = String(state.syncDelaySec);
+syncDelayVal.textContent = `${state.syncDelaySec.toFixed(2)}s`;
+syncDelaySlider.addEventListener("input", () => {
+  state.syncDelaySec = Number(syncDelaySlider.value);
+  syncDelayVal.textContent = `${state.syncDelaySec.toFixed(2)}s`;
+  localStorage.setItem("tilawa_sync_delay", String(state.syncDelaySec));
+  if (state.followingLocalAudio && localDelayNode && audioCtxForLocal) {
+    localDelayNode.delayTime.setValueAtTime(state.syncDelaySec, audioCtxForLocal.currentTime);
+  }
+});
+
+localAudioEl.addEventListener("pause", () => {
+  if (localDelayNode && audioCtxForLocal) {
+    localDelayNode.delayTime.setValueAtTime(0, audioCtxForLocal.currentTime);
+  }
+});
+localAudioEl.addEventListener("play", () => {
+  if (state.followingLocalAudio && localDelayNode && audioCtxForLocal) {
+    localDelayNode.delayTime.setValueAtTime(state.syncDelaySec, audioCtxForLocal.currentTime);
+  }
 });
 
 $("skipBackBtn").addEventListener("click", () => { localAudioEl.currentTime = Math.max(0, localAudioEl.currentTime - 5); });
@@ -371,6 +607,7 @@ localAudioEl.addEventListener("timeupdate", () => {
   }
 });
 
+// Synced Auto-Follow: feeds audio to Tilawa ~0.55s ahead of speaker playback so highlight lands right on time
 autoFollowAudioBtn.addEventListener("click", async () => {
   if (state.followingLocalAudio) {
     await stopAllSessions();
@@ -384,14 +621,21 @@ autoFollowAudioBtn.addEventListener("click", async () => {
     if (!audioCtxForLocal) {
       audioCtxForLocal = new AudioContext();
       localMediaSource = audioCtxForLocal.createMediaElementSource(localAudioEl);
-      localMediaSource.connect(audioCtxForLocal.destination);
+      localDelayNode = audioCtxForLocal.createDelay(2.0);
+      localSilentGain = audioCtxForLocal.createGain();
+      localSilentGain.gain.value = 0;
+      localMediaSource.connect(localDelayNode);
+      localDelayNode.connect(audioCtxForLocal.destination);
+      localSilentGain.connect(audioCtxForLocal.destination);
     }
     if (audioCtxForLocal.state === "suspended") await audioCtxForLocal.resume();
+    localDelayNode!.delayTime.setValueAtTime(state.syncDelaySec, audioCtxForLocal.currentTime);
 
     const session = tilawa.startFreeRecitation({ pronunciation: false });
-    session.subscribe((e: any) => void handleEngineEvent(e));
+    session.subscribe((e: any) => handleEngineEvent(e));
 
-    localProcessor = audioCtxForLocal.createScriptProcessor(4096, 1, 1);
+    // Smaller 2048-sample buffer cuts chunk latency in half (~42ms)
+    localProcessor = audioCtxForLocal.createScriptProcessor(2048, 1, 1);
     localProcessor.onaudioprocess = (ev) => {
       if (localAudioEl.paused || !state.session) return;
       const input = ev.inputBuffer.getChannelData(0);
@@ -400,7 +644,7 @@ autoFollowAudioBtn.addEventListener("click", async () => {
       state.session.pushAudio(copy, audioCtxForLocal!.sampleRate).catch(() => {});
     };
     localMediaSource!.connect(localProcessor);
-    localProcessor.connect(audioCtxForLocal.destination);
+    localProcessor.connect(localSilentGain!);
 
     state.session = session;
     state.followingLocalAudio = true;
@@ -413,6 +657,7 @@ autoFollowAudioBtn.addEventListener("click", async () => {
   }
 });
 
+// Whole-word tap opens Ahkam / Tajweed / AI Coaching drawer; Ayah number circle plays audio directly
 mushaf.addEventListener("click", (ev) => {
   const target = ev.target as HTMLElement;
 
@@ -423,35 +668,49 @@ mushaf.addEventListener("click", (ev) => {
   }
 
   const wordEl = target.closest(".qword") as HTMLElement | null;
-  if (!wordEl) return;
-  const key = wordEl.dataset.w!;
-  const ga = Number(wordEl.dataset.ga || 1);
+  if (!wordEl?.dataset.w) return;
+  openWordCoachDrawer(wordEl.dataset.w);
+});
 
-  if (state.mistakesByKey.has(key)) {
-    const m = explainMistake(state.mistakesByKey.get(key), state.lang);
-    showCoach(m.title, m.badge, m.tip, ga, m.maddSummary);
-    return;
-  }
-
-  const tjSpan = target.closest("[data-tj]") as HTMLElement | null;
-  if (tjSpan?.dataset.tj && TAJWEED_RULES[tjSpan.dataset.tj]) {
-    const r = TAJWEED_RULES[tjSpan.dataset.tj];
-    showCoach(r.title[state.lang], t().tajweedColors, r.tip[state.lang], ga);
-    return;
-  }
-
-  playCdnAyah(ga, document.querySelector(`.ayah-num[data-ga="${ga}"]`));
+$("legendBody").addEventListener("click", (ev) => {
+  const btn = (ev.target as HTMLElement).closest("[data-legend-rule]") as HTMLElement | null;
+  if (btn?.dataset.legendRule) openRuleInfoDrawer(btn.dataset.legendRule);
 });
 
 $("coachListenBtn").addEventListener("click", () => playCdnAyah(state.activeCoachGlobalAyah));
 $("coachClose").addEventListener("click", () => coachDrawer.classList.add("hidden"));
 $("coachDismissBtn").addEventListener("click", () => coachDrawer.classList.add("hidden"));
+$("listCloseBtn").addEventListener("click", () => listDrawer.classList.add("hidden"));
 
-reviewBtn.addEventListener("click", () => {
-  const weak = getWeakAyahs();
-  if (weak.length > 0) void loadSurah(weak[0].surah, weak[0].ayah);
+reviewBtn.addEventListener("click", () => openReviewDrawer());
+mistakeCounterBtn.addEventListener("click", () => openCorrectionsDrawer());
+
+$("listDrawerBody").addEventListener("click", async (ev) => {
+  const target = ev.target as HTMLElement;
+  const doneBtn = target.closest("[data-done-surah]") as HTMLElement | null;
+  if (doneBtn) {
+    removeWeakAyah(Number(doneBtn.dataset.doneSurah), Number(doneBtn.dataset.doneAyah));
+    updateReviewBtn();
+    openReviewDrawer();
+    return;
+  }
+  const jumpEl = target.closest("[data-jump-surah]") as HTMLElement | null;
+  if (jumpEl) {
+    listDrawer.classList.add("hidden");
+    await loadSurah(Number(jumpEl.dataset.jumpSurah), Number(jumpEl.dataset.jumpAyah));
+    return;
+  }
+  const wordEl = target.closest("[data-open-word]") as HTMLElement | null;
+  if (wordEl?.dataset.openWord) {
+    const key = wordEl.dataset.openWord;
+    const [s, a] = key.split(":").map(Number);
+    listDrawer.classList.add("hidden");
+    if (s !== state.surah) await loadSurah(s, a);
+    openWordCoachDrawer(key);
+  }
 });
 
+// UI controls
 langSelect.value = state.lang;
 langSelect.addEventListener("change", () => {
   state.lang = langSelect.value as Lang;

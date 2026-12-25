@@ -73,7 +73,7 @@ export function explainMistake(ev: any, lang: Lang): CoachMessage {
     return {
       isHifz: true,
       title: lang === "lud-ar" ? "لفظ بدلائی گیو" : lang === "lud-gu" ? "શબ્દ બદલાઈ ગયો" : "Different Word",
-      badge: lang === "lud-ar" ? "حفظ نوٹ" : lang === "lud-gu" ? "હિફ્ઝ નોંધ" : "Memorization",
+      badge: lang === "lud-ar" ? "حفظ" : lang === "lud-gu" ? "હિફ્ઝ" : "Memorization",
       tip:
         lang === "lud-ar"
           ? "آ لفظ تھوڑو الگ پڑھایو چھے — ایک وار سُنی نے فیر سی پڑھو۔"
@@ -86,7 +86,7 @@ export function explainMistake(ev: any, lang: Lang): CoachMessage {
     return {
       isHifz: true,
       title: lang === "lud-ar" ? "لفظ چُھوٹی گیو" : lang === "lud-gu" ? "શબ્દ છૂટી ગયો" : "Missed Word",
-      badge: lang === "lud-ar" ? "حفظ نوٹ" : lang === "lud-gu" ? "હિફ્ઝ નોંધ" : "Memorization",
+      badge: lang === "lud-ar" ? "حفظ" : lang === "lud-gu" ? "હિફ્ઝ" : "Memorization",
       tip:
         lang === "lud-ar"
           ? "آ لفظ یا حصّو پڑھوا ما چُھوٹی گیو چھے۔"
@@ -99,7 +99,7 @@ export function explainMistake(ev: any, lang: Lang): CoachMessage {
     return {
       isHifz: true,
       title: lang === "lud-ar" ? "زیادہ لفظ" : lang === "lud-gu" ? "વધારાનો શબ્દ" : "Extra Word",
-      badge: lang === "lud-ar" ? "حفظ نوٹ" : lang === "lud-gu" ? "હિફ્ઝ નોંધ" : "Memorization",
+      badge: lang === "lud-ar" ? "حفظ" : lang === "lud-gu" ? "હિફ્ઝ" : "Memorization",
       tip:
         lang === "lud-ar"
           ? "یہاں ایک زیادہ لفظ پڑھایو چھے، آرام سی فیر سی پڑھو۔"
@@ -124,7 +124,7 @@ export function explainMistake(ev: any, lang: Lang): CoachMessage {
     return {
       isHifz: false,
       title: lang === "lud-ar" ? "مدّ (کھینچوا نو دھیان)" : lang === "lud-gu" ? "મદ્દ (ખેંચવાનું ધ્યાન)" : "Madd Length",
-      badge: lang === "lud-ar" ? "تجوید: مدّ" : lang === "lud-gu" ? "તજવીદ: મદ્દ" : "Tajweed: Madd",
+      badge: lang === "lud-ar" ? "AI تجوید: مدّ" : lang === "lud-gu" ? "AI તજવીદ: મદ્દ" : "AI Tajweed: Madd",
       tip:
         lang === "lud-ar"
           ? "آ لفظ ما مدّ تھوڑو لمبو انے برابر کھینچو۔"
@@ -138,7 +138,7 @@ export function explainMistake(ev: any, lang: Lang): CoachMessage {
     return {
       isHifz: false,
       title: lang === "lud-ar" ? "شَدّہ پر زور آپو" : lang === "lud-gu" ? "શદ્દાહ પર ભાર આપો" : "Missing Shadda",
-      badge: lang === "lud-ar" ? "تجوید: شَدّہ" : lang === "lud-gu" ? "તજવીદ: શદ્દાહ" : "Tajweed: Shadda",
+      badge: lang === "lud-ar" ? "AI تجوید: شَدّہ" : lang === "lud-gu" ? "AI તજવીદ: શદ્દાહ" : "AI Tajweed: Shadda",
       tip:
         lang === "lud-ar"
           ? "آ حرف پر شَدّہ چھے — تھوڑو رُکی نے مضبوطی سی دو بار ملاوی نے پڑھو۔"
@@ -151,7 +151,7 @@ export function explainMistake(ev: any, lang: Lang): CoachMessage {
     return {
       isHifz: false,
       title: lang === "lud-ar" ? "زبر / زیر / پیش نو دھیان" : lang === "lud-gu" ? "ઝબર / ઝેર / પેશનું ધ્યાન" : "Vowel (Harakat)",
-      badge: lang === "lud-ar" ? "حرکات" : lang === "lud-gu" ? "હરકાત" : "Harakat",
+      badge: lang === "lud-ar" ? "AI حرکات" : lang === "lud-gu" ? "AI હરકાત" : "AI Harakat",
       tip:
         lang === "lud-ar"
           ? "آ لفظ نی حرکت (زبر، زیر، پیش) صاف انے برابر پڑھو۔"
@@ -164,7 +164,7 @@ export function explainMistake(ev: any, lang: Lang): CoachMessage {
     return {
       isHifz: false,
       title: lang === "lud-ar" ? "غُنّہ (ناک سی آواز)" : lang === "lud-gu" ? "ગુન્નાહ (નાકમાંથી અવાજ)" : "Ghunnah",
-      badge: lang === "lud-ar" ? "تجوید: غُنّہ" : lang === "lud-gu" ? "તજવીદ: ગુન્નાહ" : "Tajweed: Ghunnah",
+      badge: lang === "lud-ar" ? "AI تجوید: غُنّہ" : lang === "lud-gu" ? "AI તજવીદ: ગુન્નાહ" : "AI Tajweed: Ghunnah",
       tip:
         lang === "lud-ar"
           ? "نون یا میم پر ناک سی 2 حرکات تک ہلکی آواز نکالو۔"
@@ -177,7 +177,7 @@ export function explainMistake(ev: any, lang: Lang): CoachMessage {
     return {
       isHifz: false,
       title: lang === "lud-ar" ? "قلقلہ (گُونج)" : lang === "lud-gu" ? "કલકલાહ (ગુંજ)" : "Qalqalah",
-      badge: lang === "lud-ar" ? "تجوید: قلقلہ" : lang === "lud-gu" ? "તજવીદ: કલકલાહ" : "Tajweed: Qalqalah",
+      badge: lang === "lud-ar" ? "AI تجوید: قلقلہ" : lang === "lud-gu" ? "AI તજવીદ: કલકલાહ" : "AI Tajweed: Qalqalah",
       tip:
         lang === "lud-ar"
           ? "ساکن حرف پر ہلکی سی گُونج ساتھے آواز چھوڑو۔"
@@ -189,14 +189,14 @@ export function explainMistake(ev: any, lang: Lang): CoachMessage {
   if (cls.includes("tafkheem")) {
     return {
       isHifz: false,
-      title: lang === "lud-ar" ? "تفخیم (بھاری / ہلکو حرف)" : lang === "lud-gu" ? "તફ્ખીમ (ભારે / હળવો અવાજ)" : "Heavy / Light Letter",
-      badge: lang === "lud-ar" ? "تجوید: تفخیم" : lang === "lud-gu" ? "તજવીદ: તફ્ખીમ" : "Tajweed: Tafkheem",
+      title: lang === "lud-ar" ? "تفخیم / ترقیق (بھاری یا ہلکو)" : lang === "lud-gu" ? "તફ્ખીમ / તરકીક (ભારે કે હળવો)" : "Heavy / Light Letter",
+      badge: lang === "lud-ar" ? "AI تفخیم" : lang === "lud-gu" ? "AI તફ્ખીમ" : "AI Tafkheem",
       tip:
         lang === "lud-ar"
-          ? "آ حرف نی بھاری یا ہلکی آواز (تفخیم / ترقیق) پر دھیان آپو۔"
+          ? "آ حرف نی بھاری (مفخّم) یا ہلکی (مرقّق) آواز پر دھیان آپو۔"
           : lang === "lud-gu"
-            ? "આ અક્ષરના ભારે કે હળવા ઉચ્ચાર (તફ્ખીમ) પર ધ્યાન આપો."
-            : "Adjust the heaviness (tafkheem) or lightness of this letter."
+            ? "આ અક્ષરના ભારે (મુફખ્ખમ) કે હળવા (મુરક્કક) અવાજ પર ધ્યાન આપો."
+            : "Adjust the heaviness (Mufakkham) or lightness (Muraqqaq) of this letter."
     };
   }
 
