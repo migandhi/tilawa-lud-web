@@ -1,0 +1,284 @@
+:root {
+  --bg: #f7faf8;
+  --surface: #ffffff;
+  --ink: #14221d;
+  --muted: #566b63;
+  --line: #dbe5e0;
+  --green: #1c5d49;
+  --green-dark: #134435;
+  --green-soft: #e6f4ee;
+  --gold: #c98a12;
+  --gold-soft: #fef7e6;
+  --red: #be2d2d;
+  --red-soft: #fdecec;
+  --quran-size: 30px;
+}
+
+body.dark {
+  --bg: #0f1714;
+  --surface: #17231f;
+  --ink: #ecf3f0;
+  --muted: #9eb3aa;
+  --line: #283a33;
+  --green: #2c8a6d;
+  --green-dark: #216e56;
+  --green-soft: #163329;
+  --gold: #e5a93b;
+  --gold-soft: #312611;
+  --red: #f06060;
+  --red-soft: #361919;
+}
+
+* { box-sizing: border-box; }
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--ink);
+  font-family: "Noto Naskh Arabic", "Noto Sans Gujarati", system-ui, -apple-system, sans-serif;
+  padding-bottom: 96px;
+}
+
+.hidden { display: none !important; }
+
+.topbar {
+  position: sticky;
+  top: 0;
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 16px;
+  background: var(--surface);
+  border-bottom: 1px solid var(--line);
+}
+.brand { display: flex; align-items: center; gap: 8px; font-size: 18px; }
+.brand .dot { width: 12px; height: 12px; border-radius: 50%; background: var(--green); }
+.top-controls { display: flex; gap: 6px; align-items: center; }
+
+select, button {
+  font-family: inherit;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--ink);
+  padding: 6px 10px;
+  font-size: 14px;
+  cursor: pointer;
+}
+.icon-btn { min-width: 36px; height: 34px; padding: 0 8px; font-weight: 600; }
+
+.toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 10px 16px;
+  max-width: 900px;
+  margin: 0 auto;
+  align-items: center;
+}
+#surahSelect { flex: 1 1 200px; min-height: 38px; font-weight: 600; }
+
+.pill-toggle, .pill-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  font-size: 13px;
+  cursor: pointer;
+  user-select: none;
+}
+.pill-toggle input { accent-color: var(--green); width: 16px; height: 16px; }
+.pill-btn.active { border-color: var(--green); background: var(--green-soft); }
+
+.panel {
+  max-width: 868px;
+  margin: 0 auto 10px;
+  padding: 12px 16px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.panel-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.file-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 14px;
+  border-radius: 8px;
+  background: var(--green);
+  color: #fff;
+  cursor: pointer;
+  font-size: 14px;
+}
+.full-audio { width: 100%; height: 40px; }
+.mini-btn { padding: 6px 12px; font-size: 13px; border-radius: 8px; }
+.mini-btn.accent { background: var(--green); color: #fff; border-color: var(--green); }
+.mini-btn.active { background: var(--gold-soft); border-color: var(--gold); color: var(--ink); font-weight: 600; }
+.muted { color: var(--muted); font-size: 13px; }
+
+.status-bar {
+  max-width: 868px;
+  margin: 0 auto 10px;
+  padding: 10px 14px;
+  background: var(--gold-soft);
+  border: 1px solid var(--gold);
+  border-radius: 10px;
+  font-size: 14px;
+}
+.progress-track { height: 6px; background: var(--line); border-radius: 999px; margin-top: 6px; overflow: hidden; }
+.progress-fill { height: 100%; width: 0%; background: var(--green); transition: width 0.2s ease; }
+
+.legend {
+  max-width: 868px;
+  margin: 0 auto 10px;
+  padding: 8px 14px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  font-size: 13px;
+}
+.legend summary { cursor: pointer; font-weight: 600; color: var(--green); }
+.legend-grid { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+.legend-item { display: inline-flex; align-items: center; gap: 6px; padding: 3px 8px; border-radius: 6px; background: var(--bg); }
+.swatch { width: 10px; height: 10px; border-radius: 50%; display: inline-block; }
+
+.mushaf {
+  max-width: 868px;
+  margin: 0 auto;
+  padding: 20px 18px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  font-family: "Amiri Quran", "Noto Naskh Arabic", serif;
+  font-size: var(--quran-size);
+  line-height: 2.35;
+  text-align: justify;
+}
+.bismillah {
+  text-align: center;
+  font-size: calc(var(--quran-size) * 0.95);
+  color: var(--green);
+  margin-bottom: 14px;
+  padding-bottom: 8px;
+  border-bottom: 1px dashed var(--line);
+}
+.ayah-block { display: inline; }
+.ayah-num {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-family: system-ui, sans-serif;
+  font-size: 14px;
+  min-width: 30px;
+  height: 30px;
+  margin: 0 6px;
+  border-radius: 50%;
+  border: 1px solid var(--green);
+  color: var(--green);
+  cursor: pointer;
+  vertical-align: middle;
+}
+.ayah-num:hover, .ayah-num.playing { background: var(--green); color: #fff; }
+
+.qword {
+  display: inline;
+  padding: 2px 3px;
+  border-radius: 6px;
+  cursor: pointer;
+  transition: background 0.15s ease;
+}
+.qword.active { background: var(--green-soft); box-shadow: inset 0 -2px 0 var(--green); }
+.qword.passed { color: var(--ink); }
+.qword.warn-tajweed { background: var(--gold-soft); border-bottom: 2px solid var(--gold); }
+.qword.warn-hifz { background: var(--red-soft); border-bottom: 2px solid var(--red); }
+
+.mushaf.hifz-mode .qword:not(.active):not(.passed):not(.warn-hifz):not(.warn-tajweed) {
+  color: transparent;
+  background: var(--bg);
+  border-radius: 6px;
+}
+.mushaf.hifz-mode .qword:hover { color: var(--ink); }
+
+.mushaf:not(.no-tj-colors) .tj-silent { color: #8c9691; }
+.mushaf:not(.no-tj-colors) .tj-madd-2 { color: #2b6be6; }
+.mushaf:not(.no-tj-colors) .tj-madd-4 { color: #1942b8; }
+.mushaf:not(.no-tj-colors) .tj-madd-6 { color: #0c237a; }
+.mushaf:not(.no-tj-colors) .tj-qalqalah { color: #d62828; }
+.mushaf:not(.no-tj-colors) .tj-ghunna { color: #e06d06; }
+.mushaf:not(.no-tj-colors) .tj-ikhfa { color: #9c17a8; }
+.mushaf:not(.no-tj-colors) .tj-idgham { color: #15803d; }
+.mushaf:not(.no-tj-colors) .tj-iqlab { color: #0284c7; }
+body.dark .mushaf:not(.no-tj-colors) .tj-madd-2 { color: #78aaff; }
+body.dark .mushaf:not(.no-tj-colors) .tj-madd-4 { color: #5b93ff; }
+body.dark .mushaf:not(.no-tj-colors) .tj-madd-6 { color: #96b8ff; }
+
+.coach-drawer {
+  position: fixed;
+  left: 50%;
+  transform: translateX(-50%);
+  bottom: 84px;
+  width: min(94vw, 520px);
+  background: var(--surface);
+  border: 2px solid var(--gold);
+  border-radius: 14px;
+  padding: 14px 16px;
+  box-shadow: 0 12px 32px rgba(0,0,0,0.18);
+  z-index: 30;
+}
+.coach-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.coach-badge {
+  display: inline-block;
+  margin-top: 6px;
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: var(--gold-soft);
+  font-size: 13px;
+  font-weight: 600;
+}
+.coach-tip { margin: 8px 0; font-size: 15px; line-height: 1.6; }
+.madd-bar {
+  margin: 8px 0;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--bg);
+  font-size: 13px;
+}
+.coach-actions { display: flex; gap: 8px; justify-content: flex-end; margin-top: 8px; }
+
+.mic-bar {
+  position: fixed;
+  bottom: 0;
+  left: 0;
+  right: 0;
+  z-index: 25;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 16px calc(10px + env(safe-area-inset-bottom));
+  background: var(--surface);
+  border-top: 1px solid var(--line);
+}
+.mic-info { display: flex; flex-direction: column; gap: 2px; }
+.state-chip { font-size: 13px; font-weight: 600; color: var(--green); }
+.recite-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 12px 22px;
+  border-radius: 999px;
+  border: 0;
+  background: var(--green);
+  color: #fff;
+  font-size: 16px;
+  font-weight: 700;
+  box-shadow: 0 4px 12px rgba(28,93,73,0.28);
+}
+.recite-btn.listening { background: var(--red); }
+.loading-box { text-align: center; padding: 3rem 1rem; font-family: system-ui, sans-serif; font-size: 16px; color: var(--muted); }

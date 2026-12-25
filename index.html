@@ -1,0 +1,123 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="theme-color" content="#1c5d49" />
+  <title>Tilawa — قرآن تلاوت و تجوید</title>
+  <link rel="manifest" href="/manifest.webmanifest" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Amiri+Quran&family=Noto+Naskh+Arabic:wght@400;600;700&family=Noto+Sans+Gujarati:wght@400;600;700&display=swap" rel="stylesheet" />
+</head>
+<body>
+  <div id="app">
+    <header class="topbar">
+      <div class="brand">
+        <span class="dot"></span>
+        <strong id="brandTitle">تلاوتِ قرآن</strong>
+      </div>
+      <div class="top-controls">
+        <select id="langSelect" aria-label="Language">
+          <option value="lud-ar">لسان الدعوة</option>
+          <option value="lud-gu">ગુજરાતી</option>
+          <option value="en">English</option>
+        </select>
+        <button id="fontMinus" class="icon-btn" title="Smaller text">A-</button>
+        <button id="fontPlus" class="icon-btn" title="Larger text">A+</button>
+        <button id="themeToggle" class="icon-btn" title="Theme">☾</button>
+      </div>
+    </header>
+
+    <section class="toolbar">
+      <select id="surahSelect" aria-label="Surah"></select>
+      <label class="pill-toggle">
+        <input type="checkbox" id="tajweedColorToggle" checked />
+        <span id="lblTajweedColors">تجوید رنگ</span>
+      </label>
+      <label class="pill-toggle">
+        <input type="checkbox" id="pronunciationToggle" checked />
+        <span id="lblPronMode">تجوید و مخارج چیک</span>
+      </label>
+      <label class="pill-toggle">
+        <input type="checkbox" id="hifzToggle" />
+        <span id="lblHifzMode">حفظ موڈ</span>
+      </label>
+      <button id="reviewBtn" class="pill-btn hidden"></button>
+      <button id="ownAudioBtn" class="pill-btn">🎧 <span id="lblOwnAudio">اپنی آڈیو</span></button>
+    </section>
+
+    <section id="ownAudioPanel" class="panel hidden">
+      <div class="panel-row">
+        <label class="file-btn">
+          📂 <span id="lblPickAudio">اپنی آڈیو فائل چُنو (MP3 / WAV / M4A)</span>
+          <input type="file" id="localAudioInput" accept="audio/*" hidden />
+        </label>
+        <span id="localAudioName" class="muted"></span>
+      </div>
+      <audio id="localAudioEl" controls class="full-audio hidden"></audio>
+      <div id="localAudioControls" class="panel-row hidden">
+        <button id="skipBackBtn" class="mini-btn">-5s</button>
+        <button id="skipFwdBtn" class="mini-btn">+5s</button>
+        <button id="speedBtn" class="mini-btn">1.0x</button>
+        <button id="loopABtn" class="mini-btn">A</button>
+        <button id="loopBBtn" class="mini-btn">B</button>
+        <button id="loopClearBtn" class="mini-btn">✕ Loop</button>
+        <button id="autoFollowAudioBtn" class="mini-btn accent">✨ <span id="lblAutoFollow">آڈیو فالو کرو</span></button>
+      </div>
+      <div class="panel-row">
+        <small id="lblCdnReciter" class="muted">آیت سُنوا ماٹے قاری:</small>
+        <select id="reciterSelect">
+          <option value="ar.alafasy">Mishary Alafasy</option>
+          <option value="ar.husary">Mahmoud Al-Husary</option>
+          <option value="ar.minshawi">Mohamed Al-Minshawi</option>
+          <option value="ar.abdulbasitmurattal">Abdul Basit</option>
+        </select>
+      </div>
+    </section>
+
+    <div id="statusBar" class="status-bar hidden">
+      <span id="statusText"></span>
+      <div class="progress-track"><div id="progressFill" class="progress-fill"></div></div>
+    </div>
+
+    <details class="legend">
+      <summary id="lblLegendTitle">تجوید نا رنگ سمجھوا ماٹے یہاں کلک کرو</summary>
+      <div id="legendBody" class="legend-grid"></div>
+    </details>
+
+    <main id="mushaf" class="mushaf" dir="rtl" lang="ar">
+      <div class="loading-box" id="loadingMushaf">Loading...</div>
+    </main>
+
+    <aside id="coachDrawer" class="coach-drawer hidden" role="dialog" aria-live="polite">
+      <div class="coach-head">
+        <strong id="coachTitle"></strong>
+        <button id="coachClose" class="icon-btn">✕</button>
+      </div>
+      <div id="coachBadge" class="coach-badge"></div>
+      <p id="coachTip" class="coach-tip"></p>
+      <div id="coachMaddBar" class="madd-bar hidden"></div>
+      <div class="coach-actions">
+        <button id="coachListenBtn" class="mini-btn accent">🔊 <span id="lblListenAyah">آیت سُنو</span></button>
+        <button id="coachDismissBtn" class="mini-btn">✓</button>
+      </div>
+    </aside>
+
+    <footer class="mic-bar">
+      <div class="mic-info">
+        <span id="trackerState" class="state-chip"></span>
+        <span id="mistakeCounter" class="muted"></span>
+      </div>
+      <button id="reciteBtn" class="recite-btn">
+        <span class="mic-ico">🎙</span>
+        <span id="reciteBtnText">تلاوت شروع کرو</span>
+      </button>
+    </footer>
+  </div>
+
+  <audio id="cdnAudioEl" preload="none"></audio>
+
+  <script type="module" src="/src/main.ts"></script>
+</body>
+</html>

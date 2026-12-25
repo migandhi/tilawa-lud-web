@@ -1,0 +1,10 @@
+{
+  "name": "Tilawa — قرآن تلاوت معلم",
+  "short_name": "Tilawa",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#f8faf9",
+  "theme_color": "#1c5d49",
+  "dir": "rtl",
+  "lang": "ar"
+}
