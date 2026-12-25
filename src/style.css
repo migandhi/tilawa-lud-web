@@ -537,3 +537,24 @@ body.dark .mushaf:not(.no-tj-colors) .tj-waqf      { color: #fca5a5; }
 }
 .recite-btn.listening { background: var(--red); }
 .loading-box { text-align: center; padding: 3rem 1rem; font-family: system-ui, sans-serif; font-size: 16px; color: var(--muted); }
+
+.qword.warn-possible {
+  background: rgba(244, 183, 64, 0.22);
+  border-bottom: 2.5px dashed var(--gold);
+}
+.coach-card.is-possible {
+  border-inline-start-color: var(--gold);
+  border-inline-start-style: dashed;
+}
+.phoneme-diff {
+  margin-top: 6px;
+  padding: 5px 8px;
+  border-radius: 6px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  font-size: 12px;
+  color: var(--muted);
+  direction: ltr;
+  text-align: left;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+}
