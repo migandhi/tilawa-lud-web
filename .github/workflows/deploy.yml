@@ -17,9 +17,10 @@ jobs:
         with:
           node-version: 22
 
-      - name: Install and Build
+      - name: Install, Typecheck and Build
         run: |
           npm install
+          npm run typecheck
           npm run build
 
       - name: Deploy dist/ to Webdock via SSH Key

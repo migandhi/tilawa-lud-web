@@ -3,8 +3,8 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-  <meta name="theme-color" content="#1c5d49" />
-  <title>Tilawa — قرآن تلاوت و تجوید</title>
+  <meta name="theme-color" content="#165b45" />
+  <title>Tilawa — قرآن تلاوت، تجوید و مخارج</title>
   <link rel="manifest" href="/manifest.webmanifest" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -23,25 +23,35 @@
           <option value="lud-gu">ગુજરાતી</option>
           <option value="en">English</option>
         </select>
+        <button id="guideBtn" class="icon-btn accent-outline" title="Tajweed & Makharij Guide">📘</button>
         <button id="fontMinus" class="icon-btn" title="Smaller text">A-</button>
         <button id="fontPlus" class="icon-btn" title="Larger text">A+</button>
-        <button id="themeToggle" class="icon-btn" title="Theme">☾</button>
+        <button id="themeToggle" class="icon-btn" title="Day/Night">☾</button>
+        <button id="diagBtn" class="icon-btn" title="Engine Status & Reset">⚙</button>
       </div>
     </header>
 
     <section class="toolbar">
       <select id="surahSelect" aria-label="Surah"></select>
+      <select id="sessionModeSelect" aria-label="Session Mode">
+        <option value="free" id="optModeFree">آزاد تلاوت (کوئی بھی سورت)</option>
+        <option value="surah" id="optModeSurah">آج سورت (مضبوط چیک)</option>
+      </select>
+      <div id="ayahRangeBox" class="range-box hidden">
+        <label class="range-lbl"><span id="lblFromAyah">آیت:</span> <input type="number" id="fromAyahInput" min="1" value="1" /></label>
+        <span>–</span>
+        <label class="range-lbl"><input type="number" id="toAyahInput" min="1" value="7" /></label>
+      </div>
+    </section>
+
+    <section class="toolbar compact-toolbar">
       <label class="pill-toggle">
         <input type="checkbox" id="tajweedColorToggle" checked />
         <span id="lblTajweedColors">تجوید رنگ</span>
       </label>
       <label class="pill-toggle">
         <input type="checkbox" id="pronunciationToggle" checked />
-        <span id="lblPronMode">تجوید و مخارج چیک</span>
-      </label>
-      <label class="pill-toggle">
-        <input type="checkbox" id="lockSurahToggle" checked />
-        <span id="lblLockSurah">آج سورت (تیز فالو)</span>
+        <span id="lblPronMode">تجوید و مخارج AI</span>
       </label>
       <label class="pill-toggle">
         <input type="checkbox" id="hifzToggle" />
@@ -51,6 +61,7 @@
       <button id="ownAudioBtn" class="pill-btn">🎧 <span id="lblOwnAudio">اپنی آڈیو</span></button>
     </section>
 
+    <!-- User-Side Own Audio Panel -->
     <section id="ownAudioPanel" class="panel hidden">
       <div class="panel-row">
         <label class="file-btn">
@@ -87,21 +98,27 @@
       </div>
     </section>
 
+    <!-- Status / Error Recovery Banner -->
     <div id="statusBar" class="status-bar hidden">
-      <span id="statusText"></span>
-      <div class="progress-track"><div id="progressFill" class="progress-fill"></div></div>
+      <div class="status-row">
+        <span id="statusText"></span>
+        <button id="statusRetryBtn" class="mini-btn danger hidden"></button>
+      </div>
+      <div id="progressTrack" class="progress-track"><div id="progressFill" class="progress-fill"></div></div>
     </div>
 
+    <!-- Visual Tajweed & Waqf Legend -->
     <details class="legend">
-      <summary id="lblLegendTitle">تجوید نا رنگ سمجھوا ماٹے یہاں کلک کرو</summary>
+      <summary id="lblLegendTitle">تجوید و وقف نا رنگ سمجھوا ماٹے کلک کرو</summary>
       <div id="legendBody" class="legend-grid"></div>
     </details>
 
+    <!-- Main Mushaf Area -->
     <main id="mushaf" class="mushaf" dir="rtl" lang="ar">
       <div class="loading-box" id="loadingMushaf">Loading...</div>
     </main>
 
-    <!-- Whole-Word Tajweed & AI Coaching Drawer -->
+    <!-- Whole-Word Tajweed, Waqf & AI Coaching Drawer -->
     <aside id="coachDrawer" class="coach-drawer hidden" role="dialog" aria-live="polite">
       <div class="coach-head">
         <strong id="coachTitle"></strong>
@@ -127,10 +144,42 @@
       <div id="listDrawerBody" class="list-drawer-body"></div>
     </aside>
 
+    <!-- Comprehensive Makharij, Ahkam, Sifat & Principles Guide Modal -->
+    <div id="guideModal" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+      <div class="modal-sheet">
+        <div class="coach-head">
+          <strong id="guideModalTitle"></strong>
+          <button id="guideCloseBtn" class="icon-btn">✕</button>
+        </div>
+        <div id="guideTabs" class="guide-tabs"></div>
+        <div id="guideBody" class="guide-body"></div>
+      </div>
+    </div>
+
+    <!-- Diagnostics & Recovery Modal -->
+    <div id="diagModal" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+      <div class="modal-sheet">
+        <div class="coach-head">
+          <strong id="diagTitle">Engine Diagnostics & Reset</strong>
+          <button id="diagCloseBtn" class="icon-btn">✕</button>
+        </div>
+        <div id="diagSummary" class="diag-summary"></div>
+        <div class="panel-row" style="margin:10px 0;">
+          <button id="diagResetEngineBtn" class="mini-btn accent">🔄 <span id="lblResetEngine">Reset AI Engine</span></button>
+          <button id="diagClearCacheBtn" class="mini-btn danger">🗑 <span id="lblClearCache">Clear Cached Models</span></button>
+        </div>
+        <pre id="diagLogs" class="diag-logs"></pre>
+      </div>
+    </div>
+
+    <!-- Sticky Bottom Recite Bar -->
     <footer class="mic-bar">
       <div class="mic-info">
         <span id="trackerState" class="state-chip"></span>
-        <button id="mistakeCounterBtn" class="corrections-pill hidden"></button>
+        <div class="mic-badges">
+          <button id="mistakeCounterBtn" class="corrections-pill hidden"></button>
+          <span id="suspectedChip" class="suspected-pill hidden"></span>
+        </div>
       </div>
       <button id="reciteBtn" class="recite-btn">
         <span class="mic-ico">🎙</span>

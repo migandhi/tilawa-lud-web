@@ -1,8 +1,9 @@
 import "./style.css";
 import { createTilawa } from "@tilawa/core/web";
 import { I18N, type Lang } from "./i18n";
-import { TAJWEED_RULES, buildTajweedWords, type WordEntry } from "./tajweed";
+import { TAJWEED_RULES, buildTajweedWords, FALLBACK_FATIHAH, type WordEntry } from "./tajweed";
 import { explainMistake } from "./coaching";
+import { GUIDE_TABS, renderGuideTab, type GuideTabId } from "./guide";
 import { getWeakAyahs, recordWeakAyah, removeWeakAyah, clearWeakAyahs } from "./storage";
 
 interface AyahData {
@@ -18,9 +19,20 @@ interface SurahMeta {
   numberOfAyahs: number;
 }
 
+interface WordCoord {
+  surah: number;
+  ayah: number;
+  word: number;
+}
+
+const FALLBACK_SURAH_META: SurahMeta[] = [
+  { number: 1, name: "سُورَةُ ٱلْفَاتِحَةِ", englishName: "Al-Faatiha", numberOfAyahs: 7 }
+];
+
 const state = {
   lang: (localStorage.getItem("tilawa_lang") as Lang) || "lud-ar",
-  surah: Number(localStorage.getItem("tilawa_surah")) || 1,
+  surah: Math.max(1, Math.min(114, Number(localStorage.getItem("tilawa_surah")) || 1)),
+  sessionMode: (localStorage.getItem("tilawa_mode") as "free" | "surah") || "free",
   reciter: localStorage.getItem("tilawa_reciter") || "ar.alafasy",
   fontSize: Number(localStorage.getItem("tilawa_font")) || 32,
   dark: localStorage.getItem("tilawa_dark") === "1",
@@ -29,19 +41,28 @@ const state = {
   ayahs: [] as AyahData[],
   surahCache: new Map<number, AyahData[]>(),
   loadingSurah: null as number | null,
-  pendingWord: null as { surah: number; ayah: number; word: number } | null,
+  pendingWord: null as WordCoord | null,
   tilawa: null as any,
+  tilawaLoadingPromise: null as Promise<any> | null,
+  capabilities: null as any,
   session: null as any,
+  unsubscribe: null as (() => void) | null,
   mic: null as any,
   wakeLock: null as any,
   listening: false,
   followingLocalAudio: false,
+  busy: false,
+  sessionEpoch: 0,
+  consecutivePushErrors: 0,
   mistakesByKey: new Map<string, any>(),
+  suspectedById: new Map<string, string>(),
   wordRulesByKey: new Map<string, { html: string; rules: string[]; globalAyah: number }>(),
   activeCoachGlobalAyah: 1,
+  activeGuideTab: "makharij" as GuideTabId,
   loopA: null as number | null,
   loopB: null as number | null,
-  speedIdx: 1
+  speedIdx: 1,
+  logs: [] as string[]
 };
 
 const SPEEDS = [0.75, 1.0, 1.25];
@@ -49,21 +70,29 @@ const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as 
 
 const langSelect = $<HTMLSelectElement>("langSelect");
 const surahSelect = $<HTMLSelectElement>("surahSelect");
+const sessionModeSelect = $<HTMLSelectElement>("sessionModeSelect");
+const ayahRangeBox = $<HTMLElement>("ayahRangeBox");
+const fromAyahInput = $<HTMLInputElement>("fromAyahInput");
+const toAyahInput = $<HTMLInputElement>("toAyahInput");
 const reciterSelect = $<HTMLSelectElement>("reciterSelect");
 const mushaf = $<HTMLElement>("mushaf");
 const tajweedColorToggle = $<HTMLInputElement>("tajweedColorToggle");
 const pronunciationToggle = $<HTMLInputElement>("pronunciationToggle");
-const lockSurahToggle = $<HTMLInputElement>("lockSurahToggle");
 const hifzToggle = $<HTMLInputElement>("hifzToggle");
 const reciteBtn = $<HTMLButtonElement>("reciteBtn");
 const reciteBtnText = $<HTMLElement>("reciteBtnText");
 const trackerState = $<HTMLElement>("trackerState");
 const mistakeCounterBtn = $<HTMLButtonElement>("mistakeCounterBtn");
+const suspectedChip = $<HTMLElement>("suspectedChip");
 const statusBar = $<HTMLElement>("statusBar");
 const statusText = $<HTMLElement>("statusText");
+const statusRetryBtn = $<HTMLButtonElement>("statusRetryBtn");
+const progressTrack = $<HTMLElement>("progressTrack");
 const progressFill = $<HTMLElement>("progressFill");
 const coachDrawer = $<HTMLElement>("coachDrawer");
 const listDrawer = $<HTMLElement>("listDrawer");
+const guideModal = $<HTMLElement>("guideModal");
+const diagModal = $<HTMLElement>("diagModal");
 const cdnAudioEl = $<HTMLAudioElement>("cdnAudioEl");
 const localAudioEl = $<HTMLAudioElement>("localAudioEl");
 const localAudioInput = $<HTMLInputElement>("localAudioInput");
@@ -75,12 +104,24 @@ const localAudioName = $<HTMLElement>("localAudioName");
 const autoFollowAudioBtn = $<HTMLButtonElement>("autoFollowAudioBtn");
 const reviewBtn = $<HTMLButtonElement>("reviewBtn");
 
+// Local audio WebAudio graph + single-flight backpressure queue (prevents OOM & ONNX crashes)
 let audioCtxForLocal: AudioContext | null = null;
 let localMediaSource: MediaElementAudioSourceNode | null = null;
 let localDelayNode: DelayNode | null = null;
 let localSilentGain: GainNode | null = null;
 let localProcessor: ScriptProcessorNode | null = null;
 let localObjectUrl: string | null = null;
+let pcmBufferQueue: Float32Array[] = [];
+let pcmQueuedSamples = 0;
+let pcmInFlight = false;
+let lastAudioTime = 0;
+
+function logEvent(msg: string) {
+  const ts = new Date().toTimeString().slice(0, 8);
+  state.logs.unshift(`[${ts}] ${msg}`);
+  if (state.logs.length > 40) state.logs.length = 40;
+  if (!diagModal.classList.contains("hidden")) renderDiagnostics();
+}
 
 function t() {
   return I18N[state.lang];
@@ -91,13 +132,40 @@ function surahLabel(num: number): string {
   return meta ? `${num}. ${meta.name}` : `Surah ${num}`;
 }
 
+function showStatus(msg: string, isError = false, showProgress = false, showReset = false) {
+  statusBar.classList.remove("hidden");
+  statusBar.classList.toggle("is-error", isError);
+  statusText.textContent = msg;
+  progressTrack.classList.toggle("hidden", !showProgress);
+  statusRetryBtn.textContent = t().retryReset;
+  statusRetryBtn.classList.toggle("hidden", !showReset);
+}
+
+function hideStatus() {
+  statusBar.classList.add("hidden");
+  statusBar.classList.remove("is-error");
+}
+
+/** Robustly extract { surah, ayah, word } from any Tilawa event location shape */
+function normalizeWordCoord(loc: any): WordCoord | null {
+  if (!loc || typeof loc !== "object") return null;
+  const candidate = loc.word && typeof loc.word === "object" ? loc.word : loc.start && typeof loc.start === "object" ? loc.start : loc;
+  const surah = Number(candidate.surah);
+  const ayah = Number(candidate.ayah);
+  const word = Number(candidate.word ?? 1);
+  if (!Number.isFinite(surah) || !Number.isFinite(ayah) || surah < 1 || surah > 114 || ayah < 1) return null;
+  return { surah, ayah, word: Number.isFinite(word) && word >= 1 ? word : 1 };
+}
+
 function applyLang() {
   const s = t();
   document.documentElement.dir = s.dir;
   $("brandTitle").textContent = s.brand;
+  $("optModeFree").textContent = s.modeFree;
+  $("optModeSurah").textContent = s.modeSurah;
+  $("lblFromAyah").textContent = s.fromAyah;
   $("lblTajweedColors").textContent = s.tajweedColors;
   $("lblPronMode").textContent = s.pronMode;
-  $("lblLockSurah").textContent = s.lockSurah;
   $("lblHifzMode").textContent = s.hifzMode;
   $("lblOwnAudio").textContent = s.ownAudio;
   $("lblPickAudio").textContent = s.pickAudio;
@@ -106,16 +174,49 @@ function applyLang() {
   $("lblCdnReciter").textContent = s.cdnReciter;
   $("lblLegendTitle").textContent = s.legendTitle;
   $("lblListenAyah").textContent = s.listenAyah;
-  reciteBtnText.textContent = state.listening ? s.stopRecite : s.startRecite;
+  $("guideModalTitle").textContent = s.guideTitle;
+  $("diagTitle").textContent = s.diagTitle;
+  $("lblResetEngine").textContent = s.resetEngine;
+  $("lblClearCache").textContent = s.clearCache;
+  reciteBtnText.textContent = state.busy
+    ? state.listening
+      ? s.stopping
+      : s.starting
+    : state.listening
+      ? s.stopRecite
+      : s.startRecite;
   if (!state.listening && !state.followingLocalAudio) trackerState.textContent = s.ready;
   renderLegend();
   updateReviewBtn();
   updateMistakeCounter();
+  if (!guideModal.classList.contains("hidden")) renderGuideModal();
 }
 
 function renderLegend() {
   const box = $("legendBody");
-  const keys = ["qalqalah", "ghunna", "ikhfa", "idgham", "iqlab", "madd2", "madd4", "madd6", "mufakkham", "muraqqaq", "jalalat_heavy", "jalalat_light", "silent"];
+  const keys = [
+    "qalqalah",
+    "ghunna",
+    "ikhfa",
+    "ikhfa_shafawi",
+    "idgham_ghunna",
+    "idgham_no_ghunna",
+    "izhar_halqi",
+    "iqlab",
+    "madd2",
+    "madd4",
+    "madd6",
+    "mufakkham",
+    "muraqqaq",
+    "jalalat_heavy",
+    "jalalat_light",
+    "hamzat_wasl",
+    "lam_shamsiyyah",
+    "waqf_lazim",
+    "waqf_la",
+    "waqf_jaiz",
+    "waqf_muanaqah"
+  ];
   box.innerHTML = keys
     .map((k) => {
       const r = TAJWEED_RULES[k];
@@ -132,6 +233,12 @@ function updateMistakeCounter() {
   } else {
     mistakeCounterBtn.classList.add("hidden");
   }
+  if (state.suspectedById.size > 0 && state.listening) {
+    suspectedChip.textContent = `${t().suspectedLabel} (${state.suspectedById.size})`;
+    suspectedChip.classList.remove("hidden");
+  } else {
+    suspectedChip.classList.add("hidden");
+  }
 }
 
 function updateReviewBtn() {
@@ -144,20 +251,54 @@ function updateReviewBtn() {
   }
 }
 
+async function fetchJsonWithTimeout(url: string, timeoutMs = 8000): Promise<any> {
+  const ctrl = new AbortController();
+  const timer = window.setTimeout(() => ctrl.abort(), timeoutMs);
+  try {
+    const res = await fetch(url, { signal: ctrl.signal });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    return await res.json();
+  } finally {
+    window.clearTimeout(timer);
+  }
+}
+
 async function fetchSurahList() {
   const cached = localStorage.getItem("tilawa_surah_list_v1");
   if (cached) {
-    state.surahs = JSON.parse(cached);
-  } else {
-    const res = await fetch("https://api.alquran.cloud/v1/surah");
-    const json = await res.json();
-    state.surahs = json.data;
-    try { localStorage.setItem("tilawa_surah_list_v1", JSON.stringify(state.surahs)); } catch {}
+    try {
+      const parsed = JSON.parse(cached);
+      if (Array.isArray(parsed) && parsed.length === 114) state.surahs = parsed;
+    } catch {}
+  }
+  if (state.surahs.length === 0) {
+    try {
+      const json = await fetchJsonWithTimeout("https://api.alquran.cloud/v1/surah");
+      if (Array.isArray(json?.data) && json.data.length === 114) {
+        state.surahs = json.data;
+        try { localStorage.setItem("tilawa_surah_list_v1", JSON.stringify(state.surahs)); } catch {}
+      }
+    } catch (err: any) {
+      logEvent(`Surah list fetch failed: ${err?.message || err}`);
+      state.surahs = FALLBACK_SURAH_META;
+    }
   }
   surahSelect.innerHTML = state.surahs
     .map((s) => `<option value="${s.number}">${s.number}. ${s.name} — ${s.englishName}</option>`)
     .join("");
+  if (!state.surahs.some((s) => s.number === state.surah)) state.surah = 1;
   surahSelect.value = String(state.surah);
+  syncAyahRangeInputs();
+}
+
+function syncAyahRangeInputs() {
+  const meta = state.surahs.find((s) => s.number === state.surah);
+  const max = meta?.numberOfAyahs || 7;
+  fromAyahInput.max = String(max);
+  toAyahInput.max = String(max);
+  fromAyahInput.value = "1";
+  toAyahInput.value = String(max);
+  ayahRangeBox.classList.toggle("hidden", state.sessionMode !== "surah");
 }
 
 async function fetchSurahData(surahNum: number): Promise<AyahData[]> {
@@ -165,8 +306,16 @@ async function fetchSurahData(surahNum: number): Promise<AyahData[]> {
   if (hit) return hit;
 
   const url = `https://api.alquran.cloud/v1/surah/${surahNum}/editions/quran-uthmani,quran-tajweed`;
-  const res = await fetch(url);
-  const json = await res.json();
+  let json: any;
+  try {
+    json = await fetchJsonWithTimeout(url, 8000);
+  } catch {
+    // One automatic retry before falling back
+    json = await fetchJsonWithTimeout(url, 10000);
+  }
+  if (!json?.data?.[0]?.ayahs || !json?.data?.[1]?.ayahs) {
+    throw new Error("Invalid Quran API response");
+  }
   const uthmaniAyahs = json.data[0].ayahs;
   const tajweedAyahs = json.data[1].ayahs;
 
@@ -190,6 +339,7 @@ async function loadSurah(surahNum: number, scrollToAyah?: number) {
   state.surah = surahNum;
   localStorage.setItem("tilawa_surah", String(surahNum));
   surahSelect.value = String(surahNum);
+  syncAyahRangeInputs();
 
   if (!state.surahCache.has(surahNum)) {
     mushaf.innerHTML = `<div class="loading-box">${t().loadingSurah}</div>`;
@@ -207,6 +357,19 @@ async function loadSurah(surahNum: number, scrollToAyah?: number) {
     } else if (scrollToAyah) {
       const el = document.querySelector(`[data-ayah-marker="${surahNum}:${scrollToAyah}"]`);
       el?.scrollIntoView({ behavior: "smooth", block: "center" });
+    }
+  } catch (err: any) {
+    logEvent(`Surah ${surahNum} load error: ${err?.message || err}`);
+    if (surahNum === 1 || state.ayahs.length === 0) {
+      state.surah = 1;
+      surahSelect.value = "1";
+      state.ayahs = FALLBACK_FATIHAH.map((f) => ({
+        number: f.number,
+        numberInSurah: f.numberInSurah,
+        words: buildTajweedWords(f.u, f.t, false)
+      }));
+      renderMushaf();
+      showStatus(t().offlineFallbackNotice, false, false, false);
     }
   } finally {
     if (state.loadingSurah === surahNum) state.loadingSurah = null;
@@ -241,11 +404,8 @@ function highlightWord(surah: number, ayah: number, word: number) {
     prev.classList.add("passed");
   });
   el.classList.add("active");
-  // Fast, low-jitter scroll only when word approaches viewport edge
   const rect = el.getBoundingClientRect();
-  const topBound = window.innerHeight * 0.22;
-  const bottomBound = window.innerHeight * 0.72;
-  if (rect.top < topBound || rect.bottom > bottomBound) {
+  if (rect.top < window.innerHeight * 0.22 || rect.bottom > window.innerHeight * 0.72) {
     el.scrollIntoView({ behavior: "auto", block: "center" });
   }
 }
@@ -254,7 +414,7 @@ function playCdnAyah(globalAyah: number, markerEl?: Element | null) {
   document.querySelectorAll(".ayah-num.playing").forEach((el) => el.classList.remove("playing"));
   if (markerEl) markerEl.classList.add("playing");
   cdnAudioEl.src = `https://cdn.islamic.network/quran/audio/128/${state.reciter}/${globalAyah}.mp3`;
-  cdnAudioEl.play().catch(() => {});
+  cdnAudioEl.play().catch((err) => logEvent(`CDN audio play blocked: ${err?.message || err}`));
 }
 
 cdnAudioEl.addEventListener("ended", () => {
@@ -291,8 +451,7 @@ function openWordCoachDrawer(key: string) {
     `);
   }
 
-  const rules = info?.rules || [];
-  for (const rKey of rules) {
+  for (const rKey of info?.rules || []) {
     const r = TAJWEED_RULES[rKey];
     if (!r) continue;
     cards.push(`
@@ -390,6 +549,27 @@ function openCorrectionsDrawer() {
   listDrawer.classList.remove("hidden");
 }
 
+function renderGuideModal() {
+  $("guideModalTitle").textContent = t().guideTitle;
+  $("guideTabs").innerHTML = GUIDE_TABS.map(
+    (tab) =>
+      `<button type="button" class="guide-tab ${tab.id === state.activeGuideTab ? "active" : ""}" data-gtab="${tab.id}">${tab.label[state.lang]}</button>`
+  ).join("");
+  $("guideBody").innerHTML = renderGuideTab(state.activeGuideTab, state.lang);
+}
+
+function renderDiagnostics() {
+  const cap = state.capabilities;
+  const supported = Array.isArray(cap?.supported) ? cap.supported.join(", ") : cap?.errorClasses ? Object.keys(cap.errorClasses).join(", ") : "Not started yet";
+  $("diagSummary").innerHTML = `
+    <div><strong>Engine loaded:</strong> ${state.tilawa ? "Yes" : "No"} | <strong>Active:</strong> ${state.listening ? "Mic" : state.followingLocalAudio ? "Audio" : "Idle"}</div>
+    <div><strong>Model:</strong> ${cap?.modelVersion || "-"} (${cap?.tier || "-"}) | <strong>Backend:</strong> ${cap?.backend || "-"}</div>
+    <div><strong>Session Corrections:</strong> ${state.mistakesByKey.size} | <strong>Saved Reviews:</strong> ${getWeakAyahs().length}</div>
+    <div style="margin-top:4px;"><strong>AI Capabilities:</strong> ${supported}</div>
+  `;
+  $("diagLogs").textContent = state.logs.join("\n") || "No events logged yet.";
+}
+
 async function isModelLikelyCached(): Promise<boolean> {
   if (!("caches" in window)) return false;
   try {
@@ -400,141 +580,346 @@ async function isModelLikelyCached(): Promise<boolean> {
   }
 }
 
+async function disposeTilawaEngine() {
+  const inst = state.tilawa;
+  state.tilawa = null;
+  state.tilawaLoadingPromise = null;
+  if (inst) {
+    try { await inst.dispose(); } catch {}
+  }
+  logEvent("Tilawa ONNX engine disposed");
+}
+
 async function ensureTilawa() {
   if (state.tilawa) return state.tilawa;
-  statusBar.classList.remove("hidden");
+  if (state.tilawaLoadingPromise) return state.tilawaLoadingPromise;
+
   const cached = await isModelLikelyCached();
-  statusText.textContent = cached ? t().loadingCached : t().downloading;
+  showStatus(cached ? t().loadingCached : t().downloading, false, true, false);
   progressFill.style.width = cached ? "40%" : "5%";
-  try {
-    state.tilawa = await createTilawa({
-      telemetry: false,
-      onProgress: (p: any) => {
-        const pct = Math.max(5, Math.min(100, Math.round((p.fraction || 0) * 100)));
-        progressFill.style.width = `${pct}%`;
-      }
-    });
-    statusBar.classList.add("hidden");
-    return state.tilawa;
-  } catch (err: any) {
-    statusText.textContent = `Error: ${err?.message || err}`;
-    throw err;
-  }
+
+  state.tilawaLoadingPromise = (async () => {
+    try {
+      logEvent(cached ? "Loading cached Tilawa v6 model..." : "Downloading Tilawa v6 model...");
+      const instance = await createTilawa({
+        telemetry: false,
+        onProgress: (p: any) => {
+          const pct = Math.max(5, Math.min(100, Math.round((p?.fraction || 0) * 100)));
+          progressFill.style.width = `${pct}%`;
+        }
+      });
+      state.tilawa = instance;
+      hideStatus();
+      logEvent("Tilawa v6 engine ready");
+      return instance;
+    } catch (err: any) {
+      state.tilawa = null;
+      const msg = err?.message || String(err);
+      logEvent(`Engine load failed: ${msg}`);
+      showStatus(`Error: ${msg}`, true, false, true);
+      throw err;
+    } finally {
+      state.tilawaLoadingPromise = null;
+    }
+  })();
+
+  return state.tilawaLoadingPromise;
 }
 
-function handleEngineEvent(e: any) {
-  if (e.type === "position") {
-    const s = t();
-    const topWord = e.observed?.[0]?.word as { surah: number; ayah: number; word: number } | undefined;
+function recordConfirmedMistake(ev: any) {
+  const loc = normalizeWordCoord(ev?.location);
+  if (!loc) {
+    logEvent(`Skipped mistake without valid location: ${JSON.stringify(ev?.errorClass)}`);
+    return;
+  }
+  const key = `${loc.surah}:${loc.ayah}:${loc.word}`;
+  const isNew = !state.mistakesByKey.has(key);
+  state.mistakesByKey.set(key, ev);
 
-    // Pre-fetch candidate Surah in RAM while still acquiring so switching is instant once locked
-    if (topWord && topWord.surah !== state.surah) {
-      prefetchSurah(topWord.surah);
-    }
-
-    if (e.state === "acquiring") {
-      trackerState.textContent = s.acquiring;
-    } else if (e.state === "ambiguous") {
-      trackerState.textContent = s.ambiguous;
-    } else if (e.state === "lost") {
-      trackerState.textContent = s.lost;
-    } else if (e.state === "locked" && topWord) {
-      trackerState.textContent = s.locked;
-      if (topWord.surah !== state.surah) {
-        state.pendingWord = topWord;
-        void loadSurah(topWord.surah, topWord.ayah);
-      } else {
-        highlightWord(topWord.surah, topWord.ayah, topWord.word);
-      }
-    }
-  } else if (e.type === "checker" && e.state === "confirmed" && e.location) {
-    const loc = e.location as { surah: number; ayah: number; word: number };
-    const key = `${loc.surah}:${loc.ayah}:${loc.word}`;
-    state.mistakesByKey.set(key, e);
-    updateMistakeCounter();
+  if (isNew) {
     recordWeakAyah(loc.surah, loc.ayah);
-    updateReviewBtn();
+    logEvent(`Confirmed [${ev.errorClass}] at ${key}`);
+  }
+  updateMistakeCounter();
+  updateReviewBtn();
 
-    const msg = explainMistake(e, state.lang);
-    const el = document.querySelector(`[data-w="${key}"]`) as HTMLElement | null;
-    if (el) {
-      el.classList.add(msg.isHifz ? "warn-hifz" : "warn-tajweed");
-    }
+  const msg = explainMistake(ev, state.lang);
+  const el = document.querySelector(`[data-w="${key}"]`) as HTMLElement | null;
+  if (el) {
+    el.classList.remove("warn-suspected");
+    el.classList.add(msg.isHifz ? "warn-hifz" : "warn-tajweed");
   }
 }
 
-async function stopAllSessions() {
-  if (state.mic) {
-    try { await state.mic.stop(); } catch {}
-    state.mic = null;
+function handleEngineEvent(e: any, epoch: number) {
+  if (epoch !== state.sessionEpoch) return; // Ignore stale events from ended sessions
+  try {
+    if (e.type === "capabilities") {
+      state.capabilities = e;
+      logEvent(`Capabilities: model=${e.modelVersion || "?"} backend=${e.backend || "?"}`);
+      return;
+    }
+
+    if (e.type === "position") {
+      const s = t();
+      const topWord = normalizeWordCoord(e.observed?.[0]?.word || e.observed?.[0]);
+
+      if (topWord && topWord.surah !== state.surah) {
+        prefetchSurah(topWord.surah);
+      }
+
+      if (e.state === "acquiring") {
+        trackerState.textContent = s.acquiring;
+      } else if (e.state === "ambiguous") {
+        trackerState.textContent = s.ambiguous;
+      } else if (e.state === "lost") {
+        trackerState.textContent = s.lost;
+      } else if (e.state === "locked" && topWord) {
+        trackerState.textContent = s.locked;
+        if (topWord.surah !== state.surah) {
+          state.pendingWord = topWord;
+          void loadSurah(topWord.surah, topWord.ayah);
+        } else {
+          highlightWord(topWord.surah, topWord.ayah, topWord.word);
+        }
+      }
+      return;
+    }
+
+    if (e.type === "checker") {
+      const id = String(e.id || "");
+      const loc = normalizeWordCoord(e.location);
+      const key = loc ? `${loc.surah}:${loc.ayah}:${loc.word}` : "";
+
+      if (e.state === "suspected") {
+        if (id && key) {
+          state.suspectedById.set(id, key);
+          document.querySelector(`[data-w="${key}"]`)?.classList.add("warn-suspected");
+          updateMistakeCounter();
+        }
+      } else if (e.state === "resolved" || e.state === "uncertain") {
+        const oldKey = state.suspectedById.get(id) || key;
+        if (id) state.suspectedById.delete(id);
+        if (oldKey) document.querySelector(`[data-w="${oldKey}"]`)?.classList.remove("warn-suspected");
+        updateMistakeCounter();
+      } else if (e.state === "confirmed") {
+        if (id) state.suspectedById.delete(id);
+        recordConfirmedMistake(e);
+      }
+    }
+  } catch (err: any) {
+    logEvent(`Event handler error: ${err?.message || err}`);
   }
+}
+
+function disconnectLocalProcessor() {
+  pcmBufferQueue = [];
+  pcmQueuedSamples = 0;
   if (localProcessor) {
-    localProcessor.disconnect();
+    localProcessor.onaudioprocess = null;
+    try { localMediaSource?.disconnect(localProcessor); } catch {}
+    try { localProcessor.disconnect(); } catch {}
     localProcessor = null;
   }
   if (localDelayNode && audioCtxForLocal) {
-    localDelayNode.delayTime.setValueAtTime(0, audioCtxForLocal.currentTime);
+    try { localDelayNode.delayTime.setValueAtTime(0, audioCtxForLocal.currentTime); } catch {}
   }
-  if (state.session) {
-    try { await state.session.end(); } catch {}
-    try { state.session.dispose(); } catch {}
-    state.session = null;
+}
+
+function setButtonsBusy(busy: boolean) {
+  state.busy = busy;
+  reciteBtn.disabled = busy;
+  autoFollowAudioBtn.disabled = busy;
+  applyLang();
+}
+
+async function stopAllSessions(disposeEngineOnFault = false) {
+  state.sessionEpoch += 1; // Immediately invalidate any late callbacks
+  disconnectLocalProcessor();
+
+  const mic = state.mic;
+  state.mic = null;
+  if (mic) {
+    try { await mic.stop(); } catch (err: any) { logEvent(`mic.stop note: ${err?.message || err}`); }
   }
+
+  const session = state.session;
+  state.session = null;
+  if (session) {
+    try { await session.end(); } catch (err: any) { logEvent(`session.end note: ${err?.message || err}`); }
+    // Sweep final confirmed mistakes produced during end() drain
+    try {
+      const finalMistakes = typeof session.mistakes === "function" ? session.mistakes() : [];
+      if (Array.isArray(finalMistakes)) {
+        for (const m of finalMistakes) recordConfirmedMistake(m);
+      }
+    } catch {}
+    try { state.unsubscribe?.(); } catch {}
+    state.unsubscribe = null;
+    try { session.dispose(); } catch {}
+  }
+
   if (state.wakeLock) {
     try { await state.wakeLock.release(); } catch {}
     state.wakeLock = null;
   }
+
+  state.suspectedById.clear();
+  document.querySelectorAll(".qword.warn-suspected").forEach((el) => el.classList.remove("warn-suspected"));
   state.listening = false;
   state.followingLocalAudio = false;
   reciteBtn.classList.remove("listening");
   autoFollowAudioBtn.classList.remove("active");
+
+  if (disposeEngineOnFault) {
+    await disposeTilawaEngine();
+  }
   applyLang();
 }
 
-reciteBtn.addEventListener("click", async () => {
-  if (state.listening) {
-    await stopAllSessions();
-    return;
+function createConfiguredSession(tilawa: any, forLocalAudio: boolean) {
+  const opts: any = {
+    pronunciation: forLocalAudio ? false : pronunciationToggle.checked,
+    confirm: { after: "next-word" }
+  };
+  if (!forLocalAudio && state.sessionMode === "surah") {
+    const meta = state.surahs.find((s) => s.number === state.surah);
+    const maxAyah = meta?.numberOfAyahs || 7;
+    const fromAyah = Math.max(1, Math.min(maxAyah, Number(fromAyahInput.value) || 1));
+    const toAyah = Math.max(fromAyah, Math.min(maxAyah, Number(toAyahInput.value) || maxAyah));
+    logEvent(`Starting memorization session: Surah ${state.surah} (${fromAyah}-${toAyah}), pron=${opts.pronunciation}`);
+    return tilawa.startMemorization({ surah: state.surah, fromAyah, toAyah }, opts);
   }
-  if (state.followingLocalAudio) await stopAllSessions();
+  logEvent(`Starting free recitation session, pron=${opts.pronunciation}`);
+  return tilawa.startFreeRecitation(opts);
+}
+
+// Live Microphone Recitation with mutex + auto-recovery on 2nd start
+reciteBtn.addEventListener("click", async () => {
+  if (state.busy) return;
+  setButtonsBusy(true);
 
   try {
-    const tilawa = await ensureTilawa();
-    state.mistakesByKey.clear();
-    updateMistakeCounter();
-    document.querySelectorAll(".qword").forEach((el) => el.classList.remove("active", "passed", "warn-hifz", "warn-tajweed"));
+    if (state.listening) {
+      await stopAllSessions();
+      // Small grace delay so Android Chrome cleanly frees hardware mic before next tap
+      await new Promise((r) => setTimeout(r, 200));
+      return;
+    }
 
-    const opts = {
-      pronunciation: pronunciationToggle.checked,
-      confirm: { after: "next-word" as const }
+    if (state.followingLocalAudio) {
+      localAudioEl.pause();
+      await stopAllSessions();
+    }
+
+    hideStatus();
+    let tilawa = await ensureTilawa();
+
+    state.mistakesByKey.clear();
+    state.suspectedById.clear();
+    updateMistakeCounter();
+    document.querySelectorAll(".qword").forEach((el) =>
+      el.classList.remove("active", "passed", "warn-hifz", "warn-tajweed", "warn-suspected")
+    );
+
+    const startAttempt = async (engine: any) => {
+      const epoch = ++state.sessionEpoch;
+      const session = createConfiguredSession(engine, false);
+      const unsub = session.subscribe((e: any) => handleEngineEvent(e, epoch));
+      const mic = await engine.listen(session);
+      state.session = session;
+      state.unsubscribe = typeof unsub === "function" ? unsub : null;
+      state.mic = mic;
     };
 
-    const meta = state.surahs.find((s) => s.number === state.surah);
-    const session =
-      lockSurahToggle.checked && meta
-        ? tilawa.startMemorization({ surah: state.surah, fromAyah: 1, toAyah: meta.numberOfAyahs }, opts)
-        : tilawa.startFreeRecitation(opts);
+    try {
+      await startAttempt(tilawa);
+    } catch (firstErr: any) {
+      // Do not retry if user explicitly denied mic or HTTP insecure
+      if (firstErr?.reason === "denied" || firstErr?.reason === "insecure-context") throw firstErr;
+      logEvent(`First mic start failed (${firstErr?.message || firstErr}), recovering engine...`);
+      await stopAllSessions(true);
+      await new Promise((r) => setTimeout(r, 250));
+      tilawa = await ensureTilawa();
+      await startAttempt(tilawa);
+    }
 
-    session.subscribe((e: any) => handleEngineEvent(e));
-    const mic = await tilawa.listen(session);
-
-    state.session = session;
-    state.mic = mic;
     state.listening = true;
     reciteBtn.classList.add("listening");
-    reciteBtnText.textContent = t().stopRecite;
     trackerState.textContent = t().acquiring;
 
     if ("wakeLock" in navigator) {
       try { state.wakeLock = await (navigator as any).wakeLock.request("screen"); } catch {}
     }
   } catch (err: any) {
-    statusBar.classList.remove("hidden");
-    if (err?.reason === "insecure-context") statusText.textContent = t().micInsecure;
-    else if (err?.reason === "denied") statusText.textContent = t().micDenied;
-    else statusText.textContent = err?.message || String(err);
+    await stopAllSessions(false);
+    logEvent(`Recite start error: ${err?.reason || ""} ${err?.message || err}`);
+    if (err?.reason === "insecure-context") showStatus(t().micInsecure, true, false, false);
+    else if (err?.reason === "denied") showStatus(t().micDenied, true, false, false);
+    else showStatus(`${t().micBusy} (${err?.message || err})`, true, false, true);
+  } finally {
+    setButtonsBusy(false);
   }
 });
+
+// Single-flight pump for local audio -> Tilawa (prevents promise buildup & ONNX crash)
+async function pumpLocalPcm(sampleRate: number, epoch: number) {
+  if (pcmInFlight) return;
+  pcmInFlight = true;
+  try {
+    while (pcmBufferQueue.length > 0 && state.followingLocalAudio && state.session && epoch === state.sessionEpoch) {
+      // Merge buffered frames into one chunk (~160-320ms) for smooth ONNX efficiency
+      const chunks = pcmBufferQueue;
+      pcmBufferQueue = [];
+      const total = pcmQueuedSamples;
+      pcmQueuedSamples = 0;
+
+      const merged = new Float32Array(total);
+      let offset = 0;
+      for (const c of chunks) {
+        merged.set(c, offset);
+        offset += c.length;
+      }
+
+      try {
+        await state.session.pushAudio(merged, sampleRate);
+        state.consecutivePushErrors = 0;
+      } catch (err: any) {
+        if (epoch !== state.sessionEpoch) break;
+        state.consecutivePushErrors += 1;
+        logEvent(`pushAudio error #${state.consecutivePushErrors}: ${err?.message || err}`);
+        if (state.consecutivePushErrors >= 3) {
+          showStatus(`Auto-Follow reset needed: ${err?.message || err}`, true, false, true);
+          await stopAllSessions(true);
+          break;
+        }
+      }
+    }
+  } finally {
+    pcmInFlight = false;
+  }
+}
+
+async function restartLocalFollowSession() {
+  if (!state.followingLocalAudio || !state.tilawa || state.busy) return;
+  pcmBufferQueue = [];
+  pcmQueuedSamples = 0;
+  const old = state.session;
+  state.sessionEpoch += 1;
+  const epoch = state.sessionEpoch;
+  state.session = null;
+  if (old) {
+    try { state.unsubscribe?.(); } catch {}
+    try { await old.end(); } catch {}
+    try { old.dispose(); } catch {}
+  }
+  const session = createConfiguredSession(state.tilawa, true);
+  const unsub = session.subscribe((e: any) => handleEngineEvent(e, epoch));
+  state.session = session;
+  state.unsubscribe = typeof unsub === "function" ? unsub : null;
+  trackerState.textContent = t().acquiring;
+  logEvent("Seek detected — restarted Auto-Follow tracker for fast re-lock");
+}
 
 // Own Audio Panel + A-B Loop + Synced Auto-Follow
 $("ownAudioBtn").addEventListener("click", () => {
@@ -542,9 +927,10 @@ $("ownAudioBtn").addEventListener("click", () => {
   $("ownAudioBtn").classList.toggle("active");
 });
 
-localAudioInput.addEventListener("change", () => {
+localAudioInput.addEventListener("change", async () => {
   const file = localAudioInput.files?.[0];
   if (!file) return;
+  if (state.followingLocalAudio) await stopAllSessions();
   if (localObjectUrl) URL.revokeObjectURL(localObjectUrl);
   localObjectUrl = URL.createObjectURL(file);
   localAudioEl.src = localObjectUrl;
@@ -554,6 +940,7 @@ localAudioInput.addEventListener("change", () => {
   syncControlRow.classList.remove("hidden");
   state.loopA = null;
   state.loopB = null;
+  lastAudioTime = 0;
 });
 
 syncDelaySlider.value = String(state.syncDelaySec);
@@ -568,13 +955,24 @@ syncDelaySlider.addEventListener("input", () => {
 });
 
 localAudioEl.addEventListener("pause", () => {
+  pcmBufferQueue = [];
+  pcmQueuedSamples = 0;
   if (localDelayNode && audioCtxForLocal) {
     localDelayNode.delayTime.setValueAtTime(0, audioCtxForLocal.currentTime);
   }
 });
+
 localAudioEl.addEventListener("play", () => {
   if (state.followingLocalAudio && localDelayNode && audioCtxForLocal) {
     localDelayNode.delayTime.setValueAtTime(state.syncDelaySec, audioCtxForLocal.currentTime);
+  }
+});
+
+localAudioEl.addEventListener("seeked", () => {
+  const jump = Math.abs(localAudioEl.currentTime - lastAudioTime);
+  lastAudioTime = localAudioEl.currentTime;
+  if (state.followingLocalAudio && jump > 4) {
+    void restartLocalFollowSession();
   }
 });
 
@@ -600,6 +998,7 @@ $("loopClearBtn").addEventListener("click", () => {
   $("loopBBtn").classList.remove("active");
 });
 localAudioEl.addEventListener("timeupdate", () => {
+  lastAudioTime = localAudioEl.currentTime;
   if (state.loopA !== null && state.loopB !== null && state.loopB > state.loopA) {
     if (localAudioEl.currentTime >= state.loopB) {
       localAudioEl.currentTime = state.loopA;
@@ -607,18 +1006,21 @@ localAudioEl.addEventListener("timeupdate", () => {
   }
 });
 
-// Synced Auto-Follow: feeds audio to Tilawa ~0.55s ahead of speaker playback so highlight lands right on time
 autoFollowAudioBtn.addEventListener("click", async () => {
-  if (state.followingLocalAudio) {
-    await stopAllSessions();
-    return;
-  }
+  if (state.busy) return;
   if (!localAudioEl.src) return;
-  if (state.listening) await stopAllSessions();
+  setButtonsBusy(true);
 
   try {
+    if (state.followingLocalAudio) {
+      await stopAllSessions();
+      return;
+    }
+    if (state.listening) await stopAllSessions();
+
+    hideStatus();
     const tilawa = await ensureTilawa();
-    if (!audioCtxForLocal) {
+    if (!audioCtxForLocal || audioCtxForLocal.state === "closed") {
       audioCtxForLocal = new AudioContext();
       localMediaSource = audioCtxForLocal.createMediaElementSource(localAudioEl);
       localDelayNode = audioCtxForLocal.createDelay(2.0);
@@ -631,42 +1033,55 @@ autoFollowAudioBtn.addEventListener("click", async () => {
     if (audioCtxForLocal.state === "suspended") await audioCtxForLocal.resume();
     localDelayNode!.delayTime.setValueAtTime(state.syncDelaySec, audioCtxForLocal.currentTime);
 
-    const session = tilawa.startFreeRecitation({ pronunciation: false });
-    session.subscribe((e: any) => handleEngineEvent(e));
+    const epoch = ++state.sessionEpoch;
+    const session = createConfiguredSession(tilawa, true);
+    const unsub = session.subscribe((e: any) => handleEngineEvent(e, epoch));
+    state.session = session;
+    state.unsubscribe = typeof unsub === "function" ? unsub : null;
+    state.consecutivePushErrors = 0;
 
-    // Smaller 2048-sample buffer cuts chunk latency in half (~42ms)
-    localProcessor = audioCtxForLocal.createScriptProcessor(2048, 1, 1);
+    const sampleRate = audioCtxForLocal.sampleRate;
+    const maxQueueSamples = Math.floor(sampleRate * 0.8); // Cap queue at 0.8s to guarantee zero OOM
+    localProcessor = audioCtxForLocal.createScriptProcessor(4096, 1, 1);
     localProcessor.onaudioprocess = (ev) => {
-      if (localAudioEl.paused || !state.session) return;
+      if (localAudioEl.paused || !state.followingLocalAudio || epoch !== state.sessionEpoch) return;
       const input = ev.inputBuffer.getChannelData(0);
       const copy = new Float32Array(input.length);
       copy.set(input);
-      state.session.pushAudio(copy, audioCtxForLocal!.sampleRate).catch(() => {});
+      if (pcmQueuedSamples > maxQueueSamples) {
+        pcmBufferQueue.shift();
+        pcmQueuedSamples = pcmBufferQueue.reduce((acc, c) => acc + c.length, 0);
+      }
+      pcmBufferQueue.push(copy);
+      pcmQueuedSamples += copy.length;
+      if (pcmQueuedSamples >= Math.floor(sampleRate * 0.16)) {
+        void pumpLocalPcm(sampleRate, epoch);
+      }
     };
     localMediaSource!.connect(localProcessor);
     localProcessor.connect(localSilentGain!);
 
-    state.session = session;
     state.followingLocalAudio = true;
     autoFollowAudioBtn.classList.add("active");
-    applyLang();
+    trackerState.textContent = t().acquiring;
     localAudioEl.play().catch(() => {});
   } catch (err: any) {
-    statusBar.classList.remove("hidden");
-    statusText.textContent = err?.message || String(err);
+    await stopAllSessions(true);
+    logEvent(`Auto-Follow error: ${err?.message || err}`);
+    showStatus(`Error: ${err?.message || err}`, true, false, true);
+  } finally {
+    setButtonsBusy(false);
   }
 });
 
-// Whole-word tap opens Ahkam / Tajweed / AI Coaching drawer; Ayah number circle plays audio directly
+// Tap interactions on Mushaf
 mushaf.addEventListener("click", (ev) => {
   const target = ev.target as HTMLElement;
-
   const marker = target.closest(".ayah-num") as HTMLElement | null;
   if (marker?.dataset.ga) {
     playCdnAyah(Number(marker.dataset.ga), marker);
     return;
   }
-
   const wordEl = target.closest(".qword") as HTMLElement | null;
   if (!wordEl?.dataset.w) return;
   openWordCoachDrawer(wordEl.dataset.w);
@@ -710,12 +1125,92 @@ $("listDrawerBody").addEventListener("click", async (ev) => {
   }
 });
 
+// Guide Modal
+$("guideBtn").addEventListener("click", () => {
+  renderGuideModal();
+  guideModal.classList.remove("hidden");
+});
+$("guideCloseBtn").addEventListener("click", () => guideModal.classList.add("hidden"));
+guideModal.addEventListener("click", (ev) => {
+  if (ev.target === guideModal) guideModal.classList.add("hidden");
+});
+$("guideTabs").addEventListener("click", (ev) => {
+  const btn = (ev.target as HTMLElement).closest("[data-gtab]") as HTMLElement | null;
+  if (!btn?.dataset.gtab) return;
+  state.activeGuideTab = btn.dataset.gtab as GuideTabId;
+  renderGuideModal();
+});
+
+// Diagnostics & Recovery Modal
+async function fullEngineReset() {
+  setButtonsBusy(true);
+  try {
+    await stopAllSessions(true);
+    showStatus(t().engineResetDone, false, false, false);
+    renderDiagnostics();
+  } finally {
+    setButtonsBusy(false);
+  }
+}
+
+$("diagBtn").addEventListener("click", () => {
+  renderDiagnostics();
+  diagModal.classList.remove("hidden");
+});
+$("diagCloseBtn").addEventListener("click", () => diagModal.classList.add("hidden"));
+diagModal.addEventListener("click", (ev) => {
+  if (ev.target === diagModal) diagModal.classList.add("hidden");
+});
+$("diagResetEngineBtn").addEventListener("click", () => void fullEngineReset());
+statusRetryBtn.addEventListener("click", () => void fullEngineReset());
+$("diagClearCacheBtn").addEventListener("click", async () => {
+  setButtonsBusy(true);
+  try {
+    await stopAllSessions(true);
+    if ("caches" in window) {
+      const keys = await caches.keys();
+      await Promise.all(keys.map((k) => caches.delete(k)));
+    }
+    logEvent("All browser caches cleared");
+    showStatus(t().engineResetDone, false, false, false);
+    renderDiagnostics();
+  } finally {
+    setButtonsBusy(false);
+  }
+});
+
+// Global Error Boundaries (never silently crash during a demo)
+window.addEventListener("error", (ev) => {
+  logEvent(`Unhandled error: ${ev.message}`);
+  showStatus(`Recovered from error: ${ev.message}`, true, false, true);
+});
+window.addEventListener("unhandledrejection", (ev) => {
+  const reason = (ev.reason as any)?.message || String(ev.reason);
+  logEvent(`Unhandled promise: ${reason}`);
+  if (state.listening || state.followingLocalAudio) {
+    showStatus(`Engine alert: ${reason}`, true, false, true);
+  }
+});
+document.addEventListener("visibilitychange", () => {
+  // Pause mic cleanly if user switches apps on mobile so Android doesn't leave a zombie mic handle
+  if (document.hidden && state.listening) {
+    logEvent("App backgrounded — stopping mic cleanly");
+    void stopAllSessions();
+  }
+});
+
 // UI controls
 langSelect.value = state.lang;
 langSelect.addEventListener("change", () => {
   state.lang = langSelect.value as Lang;
   localStorage.setItem("tilawa_lang", state.lang);
   applyLang();
+});
+sessionModeSelect.value = state.sessionMode;
+sessionModeSelect.addEventListener("change", () => {
+  state.sessionMode = sessionModeSelect.value as "free" | "surah";
+  localStorage.setItem("tilawa_mode", state.sessionMode);
+  syncAyahRangeInputs();
 });
 surahSelect.addEventListener("change", () => void loadSurah(Number(surahSelect.value)));
 reciterSelect.value = state.reciter;

@@ -1,4 +1,4 @@
-const KEY = "tilawa_lud_review_v1";
+const REVIEW_KEY = "tilawa_lud_review_v1";
 
 export interface WeakAyah {
   surah: number;
@@ -7,9 +7,28 @@ export interface WeakAyah {
   lastSeen: number;
 }
 
+function isValidWeak(x: any): x is WeakAyah {
+  return (
+    x &&
+    typeof x.surah === "number" &&
+    Number.isFinite(x.surah) &&
+    x.surah >= 1 &&
+    x.surah <= 114 &&
+    typeof x.ayah === "number" &&
+    Number.isFinite(x.ayah) &&
+    x.ayah >= 1
+  );
+}
+
 export function getWeakAyahs(): WeakAyah[] {
   try {
-    return JSON.parse(localStorage.getItem(KEY) || "[]");
+    const raw = JSON.parse(localStorage.getItem(REVIEW_KEY) || "[]");
+    if (!Array.isArray(raw)) return [];
+    const cleaned = raw.filter(isValidWeak);
+    if (cleaned.length !== raw.length) {
+      saveWeakAyahs(cleaned);
+    }
+    return cleaned;
   } catch {
     return [];
   }
@@ -17,11 +36,14 @@ export function getWeakAyahs(): WeakAyah[] {
 
 function saveWeakAyahs(list: WeakAyah[]) {
   try {
-    localStorage.setItem(KEY, JSON.stringify(list));
+    localStorage.setItem(REVIEW_KEY, JSON.stringify(list));
   } catch {}
 }
 
 export function recordWeakAyah(surah: number, ayah: number): WeakAyah[] {
+  if (!Number.isFinite(surah) || !Number.isFinite(ayah) || surah < 1 || surah > 114 || ayah < 1) {
+    return getWeakAyahs();
+  }
   const list = getWeakAyahs();
   const idx = list.findIndex((x) => x.surah === surah && x.ayah === ayah);
   if (idx >= 0) {
