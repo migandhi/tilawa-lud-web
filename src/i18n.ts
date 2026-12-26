@@ -79,6 +79,10 @@ export interface Strings {
   drillStep1: string;
   drillStep2: string;
   drillStartCheck: string;
+  expectedLbl: string;
+  heardLbl: string;
+  wordLbl: string;
+  reciteFromStart: string;
 }
 
 export const I18N: Record<Lang, Strings> = {
@@ -160,7 +164,11 @@ export const I18N: Record<Lang, Strings> = {
     drillStudioTitle: "غلطی درست کروا نی مشق (سُنو ← پڑھو ← چیک)",
     drillStep1: "1️⃣ پہلے اپنی آواز انے قاری (حصری / منشاوی) نی آواز نو فرق سُنو:",
     drillStep2: "2️⃣ ہاوے صرف آ آیت فیر سی پڑھو جب تک 0 غلطی نہ آوے:",
-    drillStartCheck: "آ آیت چیک کرو"
+    drillStartCheck: "آ آیت چیک کرو",
+    expectedLbl: "صحیح:",
+    heardLbl: "سُنایو:",
+    wordLbl: "لفظ:",
+    reciteFromStart: "🟢 مائیک چالو چھے — پہلا لفظ سی صاف پڑھو"
   },
   "lud-gu": {
     dir: "ltr",
@@ -240,7 +248,11 @@ export const I18N: Record<Lang, Strings> = {
     drillStudioTitle: "ભૂલ સુધારવાની પ્રેક્ટિસ (સાંભળો → વાંચો → ચેક)",
     drillStep1: "1️⃣ પહેલાં તમારો અવાજ અને કારી (હુસરી / મિન્શાવી) વચ્ચેનો ફર્ક સાંભળો:",
     drillStep2: "2️⃣ હવે ફક્ત આ આયત ફરી વાંચો જ્યાં સુધી 0 ભૂલ ન આવે:",
-    drillStartCheck: "આ આયત ચેક કરો"
+    drillStartCheck: "આ આયત ચેક કરો",
+    expectedLbl: "સાચું:",
+    heardLbl: "સંભળાયું:",
+    wordLbl: "શબ્દ:",
+    reciteFromStart: "🟢 માઇક ચાલુ છે — પહેલા શબ્દથી સ્પષ્ટ વાંચો"
   },
   en: {
     dir: "ltr",
@@ -320,6 +332,10 @@ export const I18N: Record<Lang, Strings> = {
     drillStudioTitle: "Fix & Master Drill (Compare → Repeat → Verify)",
     drillStep1: "1️⃣ Compare your own voice side-by-side with the Qari (normal or 0.8× slow):",
     drillStep2: "2️⃣ Now recite this single ayah cleanly until you score 0 mistakes:",
-    drillStartCheck: "Recite & Verify This Ayah"
+    drillStartCheck: "Recite & Verify This Ayah",
+    expectedLbl: "Expected:",
+    heardLbl: "Heard:",
+    wordLbl: "Word:",
+    reciteFromStart: "🟢 Mic Live — Recite clearly from Word 1"
   }
 };

@@ -1,4 +1,5 @@
 import type { Lang } from "./i18n";
+import { formatTilawaPhonemes, type CleanPhonemeView } from "./phonemes";
 
 export interface CoachMessage {
   isHifz: boolean;
@@ -6,21 +7,8 @@ export interface CoachMessage {
   badge: string;
   tip: string;
   maddSummary?: string;
-  phonemeDiff?: string;
-}
-
-function formatPhonemes(val: unknown): string {
-  if (!val) return "";
-  if (Array.isArray(val)) return val.map(String).join(" ");
-  if (typeof val === "string") return val.trim();
-  return "";
-}
-
-function buildPhonemeDiff(ev: any): string | undefined {
-  const exp = formatPhonemes(ev?.expected);
-  const obs = formatPhonemes(ev?.observed);
-  if (!exp && !obs) return undefined;
-  return `Expected: ${exp || "—"}  |  Heard: ${obs || "—"}`;
+  expectedView?: CleanPhonemeView | null;
+  heardView?: CleanPhonemeView | null;
 }
 
 interface RuleDef {
@@ -255,7 +243,8 @@ const EXACT_CLASS_MAP: Record<string, RuleDef> = {
 
 export function explainMistake(ev: any, lang: Lang): CoachMessage {
   const cls: string = String(ev?.errorClass || "unknown");
-  const phonemeDiff = buildPhonemeDiff(ev);
+  const expectedView = formatTilawaPhonemes(ev?.expected);
+  const heardView = formatTilawaPhonemes(ev?.observed);
 
   let maddSummary: string | undefined;
   if (ev?.madd) {
@@ -278,13 +267,13 @@ export function explainMistake(ev: any, lang: Lang): CoachMessage {
       badge: exact.badge[lang],
       tip: exact.tip[lang],
       maddSummary,
-      phonemeDiff
+      expectedView, heardView
     };
   }
 
   if (cls.includes("madd")) {
     const d = EXACT_CLASS_MAP.madd_natural;
-    return { isHifz: false, title: d.title[lang], badge: d.badge[lang], tip: d.tip[lang], maddSummary, phonemeDiff };
+    return { isHifz: false, title: d.title[lang], badge: d.badge[lang], tip: d.tip[lang], maddSummary, expectedView, heardView };
   }
 
   return {
@@ -298,6 +287,6 @@ export function explainMistake(ev: any, lang: Lang): CoachMessage {
           ? "આ શબ્દ એક વાર કારીના અવાજમાં સાંભળીને ફરી વાંચો."
           : "Tap Listen to hear this ayah and repeat this word carefully.",
     maddSummary,
-    phonemeDiff
+    expectedView, heardView
   };
 }

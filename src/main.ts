@@ -1,5 +1,5 @@
 import "./style.css";
-import { createTilawa } from "@tilawa/core/web";
+import { createTilawa, prepareMicrophone } from "@tilawa/core/web";
 import { I18N, type Lang } from "./i18n";
 import { RECITERS, DEFAULT_RECITER_ID, getReciter, getAyahAudioUrl } from "./reciters";
 import { TAJWEED_RULES, buildTajweedWords, FALLBACK_FATIHAH, type WordEntry } from "./tajweed";
@@ -54,7 +54,7 @@ interface RecordedMistake {
   level: "confirmed" | "possible" | "resolved";
   confidence: number;
   event: any;
-  timeMs?: number; // time in uploaded file OR user mic take (already offset-adjusted)
+  timeMs?: number;
   source: "mic" | "audio" | "audit";
 }
 
@@ -66,8 +66,8 @@ const SENSITIVITY_MAP: Record<
   Sensitivity,
   { minConfidence: number; uncertainMinConf: number; countSelfCorrections: boolean }
 > = {
-  sensitive: { minConfidence: 0.35, uncertainMinConf: 0.55, countSelfCorrections: true },
-  balanced: { minConfidence: 0.48, uncertainMinConf: 0.72, countSelfCorrections: false },
+  sensitive: { minConfidence: 0.25, uncertainMinConf: 0.45, countSelfCorrections: true },
+  balanced: { minConfidence: 0.45, uncertainMinConf: 0.65, countSelfCorrections: false },
   strict: { minConfidence: 0.6, uncertainMinConf: 1.01, countSelfCorrections: false }
 };
 
@@ -76,7 +76,7 @@ const FALLBACK_SURAH_META: SurahMeta[] = [
 ];
 
 const SPEEDS = [0.75, 0.85, 1.0, 1.25];
-const QARI_REPEATS = [1, 2, 3, 0]; // 0 = infinite loop on ayah
+const QARI_REPEATS = [1, 2, 3, 0];
 
 const state = {
   lang: (localStorage.getItem("tilawa_lang") as Lang) || "lud-ar",
@@ -90,7 +90,7 @@ const state = {
   surahs: [] as SurahMeta[],
   ayahs: [] as AyahData[],
   surahCache: new Map<number, AyahData[]>(),
-  primePcmCache: new Map<number, Float32Array>(), // globalAyah -> 16kHz PCM for instant pre-lock priming
+  primePcmCache: new Map<number, Float32Array>(),
   loadingSurah: null as number | null,
   pendingWord: null as WordCoord | null,
   tilawa: null as any,
@@ -98,6 +98,7 @@ const state = {
   capabilities: null as any,
   session: null as any,
   unsubscribe: null as (() => void) | null,
+  mic: null as any,
   wakeLock: null as any,
   listening: false,
   isPriming: false,
@@ -112,18 +113,17 @@ const state = {
   wordsTrackedCount: 0,
   mistakesByKey: new Map<string, RecordedMistake[]>(),
   suspectedById: new Map<string, string>(),
-  wordRulesByKey: new Map<string, { html: string; rules: string[]; globalAyah: number }>(),
+  wordRulesByKey: new Map<string, { html: string; plain: string; rules: string[]; globalAyah: number }>(),
   activeCoachKey: "",
   activeCoachGlobalAyah: 1,
   activeCoachSurah: 1,
   activeCoachAyah: 1,
   activeGuideTab: "makharij" as GuideTabId,
-  // User's last recorded live recitation take (for "Hear Myself" & retroactive Ayah-1 audit)
   recordedMicChunks: [] as Float32Array[],
   recordedMicSamples: 0,
+  audioTapSource: "none",
   lastTakeUrl: null as string | null,
   lastTakePcm: null as Float32Array | null,
-  // Uploaded file state
   localFile: null as File | null,
   audioTimeline: [] as TimelinePoint[],
   audioScanDurationMs: 0,
@@ -132,16 +132,15 @@ const state = {
   lastHighlightedKey: "",
   loopA: null as number | null,
   loopB: null as number | null,
-  speedIdx: 2, // 1.0x
-  // Continuous Qari Surah Player state
+  speedIdx: 2,
   floatingSource: "none" as FloatingSource,
   qariPlaying: false,
   qariSurahActive: false,
-  qariAyahIdx: 0, // index in state.ayahs
+  qariAyahIdx: 0,
   qariRangeEndIdx: 0,
   qariRepeatTarget: 1,
   qariRepeatDone: 0,
-  qariSpeedIdx: 2, // 1.0x
+  qariSpeedIdx: 2,
   logs: [] as string[]
 };
 
@@ -159,7 +158,6 @@ const qariRepeatSelect = $<HTMLSelectElement>("qariRepeatSelect");
 const mushaf = $<HTMLElement>("mushaf");
 const tajweedColorToggle = $<HTMLInputElement>("tajweedColorToggle");
 const pronunciationToggle = $<HTMLInputElement>("pronunciationToggle");
-const prePrimeToggle = $<HTMLInputElement>("prePrimeToggle");
 const hifzToggle = $<HTMLInputElement>("hifzToggle");
 const chimeToggle = $<HTMLInputElement>("chimeToggle");
 const reciteBtn = $<HTMLButtonElement>("reciteBtn");
@@ -202,31 +200,27 @@ const localAudioName = $<HTMLElement>("localAudioName");
 const reviewBtn = $<HTMLButtonElement>("reviewBtn");
 const floatingPlayer = $<HTMLElement>("floatingPlayer");
 
-// Live mic WebAudio pipeline (gives us instant priming + 16kHz PCM recording + live volume meter + zero zombie handles)
-let micStream: MediaStream | null = null;
-let micAudioCtx: AudioContext | null = null;
-let micSourceNode: MediaStreamAudioSourceNode | null = null;
-let micProcessorNode: ScriptProcessorNode | null = null;
-let micSilentGain: GainNode | null = null;
-let micPumpQueue: Float32Array[] = [];
-let micPumpSamples = 0;
-let micPumpInFlight = false;
-
 let localObjectUrl: string | null = null;
 let audioSyncRaf = 0;
 let toastTimer = 0;
 let lastToastKey = "";
 let myTakeClipStopTimer = 0;
+let micAnalyserCtx: AudioContext | null = null;
+let micAnalyserRaf = 0;
 
 function logEvent(msg: string) {
   const ts = new Date().toTimeString().slice(0, 8);
   state.logs.unshift(`[${ts}] ${msg}`);
-  if (state.logs.length > 70) state.logs.length = 70;
+  if (state.logs.length > 80) state.logs.length = 80;
   if (!diagModal.classList.contains("hidden")) renderDiagnostics();
 }
 
 function t() {
   return I18N[state.lang];
+}
+
+function stripTags(html: string): string {
+  return html.replace(/<[^>]+>/g, "").trim();
 }
 
 function allRecordedMistakes(): RecordedMistake[] {
@@ -277,9 +271,11 @@ function hideStatus() {
 function showLiveToast(rec: RecordedMistake) {
   if (!chimeToggle.checked) return;
   const msg = explainMistake(rec.event, state.lang);
+  const wordInfo = state.wordRulesByKey.get(rec.key);
   lastToastKey = rec.key;
   liveToast.classList.toggle("is-tajweed", !msg.isHifz);
-  $("liveToastTitle").textContent = `${msg.title} • ${levelTag(rec)}`;
+  const wPrefix = wordInfo?.plain ? `${wordInfo.plain} — ` : "";
+  $("liveToastTitle").textContent = `${wPrefix}${msg.title} (${levelTag(rec)})`;
   $("liveToastTip").textContent = msg.maddSummary ? `${msg.maddSummary} — ${msg.tip}` : msg.tip;
   liveToast.classList.remove("hidden");
   playSoftAlertTone(msg.isHifz);
@@ -346,7 +342,6 @@ function applyLang() {
   $("optSensStrict").textContent = s.sensStrict;
   $("lblTajweedColors").textContent = s.tajweedColors;
   $("lblPronMode").textContent = s.pronMode;
-  $("lblPrePrime").textContent = s.prePrimeLabel;
   $("lblHifzMode").textContent = s.hifzMode;
   $("lblChime").textContent = s.chimeLabel;
   $("lblQariSection").textContent = s.qariSectionTitle;
@@ -553,7 +548,6 @@ function playMyVoiceClip(centerTimeMs?: number) {
   myTakeAudioEl.play().catch(() => {});
 
   if (typeof centerTimeMs === "number") {
-    // Play a clean ~4.2 second window around the mistake
     myTakeClipStopTimer = window.setTimeout(() => {
       try { myTakeAudioEl.pause(); } catch {}
     }, 4200);
@@ -583,7 +577,6 @@ cdnAudioEl.addEventListener("ended", () => {
   updateFloatingPlayerUI();
 });
 
-// Floating Player controls
 $("fpPlayPauseBtn").addEventListener("click", () => {
   if (state.floatingSource === "qari") {
     if (cdnAudioEl.paused) {
@@ -637,7 +630,6 @@ $("fpRepeatBtn").addEventListener("click", () => {
     state.qariRepeatDone = 0;
     updateFloatingPlayerUI();
   } else {
-    // Trigger instant scan/follow from floating bar
     scanPlayAudioBtn.click();
   }
 });
@@ -804,7 +796,7 @@ function renderMushaf() {
     html += `<span class="ayah-block">`;
     a.words.forEach((w, idx) => {
       const key = `${state.surah}:${a.numberInSurah}:${idx + 1}`;
-      state.wordRulesByKey.set(key, { html: w.html, rules: w.rules, globalAyah: a.number });
+      state.wordRulesByKey.set(key, { html: w.html, plain: stripTags(w.html), rules: w.rules, globalAyah: a.number });
       const cls = wordWarnClass(state.mistakesByKey.get(key));
       html += `<span class="qword${cls ? " " + cls : ""}" data-w="${key}" data-ga="${a.number}">${w.html}</span> `;
     });
@@ -818,6 +810,8 @@ function highlightWord(surah: number, ayah: number, word: number, isPreview: boo
   if (!isPreview && key === state.lastHighlightedKey) return;
   const el = document.querySelector(`[data-w="${key}"]`) as HTMLElement | null;
   if (!el) return;
+
+  document.querySelectorAll(".qword.start-cue").forEach((p) => p.classList.remove("start-cue"));
 
   if (isPreview) {
     document.querySelectorAll(".qword.preview").forEach((p) => p.classList.remove("preview"));
@@ -840,25 +834,57 @@ function highlightWord(surah: number, ayah: number, word: number, isPreview: boo
 }
 
 // =========================================================================
-// COACHING DRAWER, FIX & MASTER STUDIO, AND WEAKNESS ANALYTICS
+// COACHING DRAWER, FIX & MASTER STUDIO, AND CLEAN BIDI-SAFE PHONEME CARDS
 // =========================================================================
 
-function buildMistakeCardsHtml(recs: RecordedMistake[]): string {
+function buildPhonemeCompareHtml(
+  expectedView: { arabic: string; latin: string } | null | undefined,
+  heardView: { arabic: string; latin: string } | null | undefined
+): string {
+  if (!expectedView && !heardView) return "";
+  const s = t();
+  const rows: string[] = [];
+  if (expectedView) {
+    rows.push(`
+      <div class="phoneme-row is-expected">
+        <span class="phoneme-lbl">${s.expectedLbl}</span>
+        ${expectedView.arabic ? `<bdi class="phoneme-ar" dir="rtl" lang="ar">${expectedView.arabic}</bdi>` : ""}
+        ${expectedView.latin ? `<bdi class="phoneme-lat" dir="ltr">${expectedView.latin}</bdi>` : ""}
+      </div>`);
+  }
+  if (heardView) {
+    rows.push(`
+      <div class="phoneme-row is-heard">
+        <span class="phoneme-lbl">${s.heardLbl}</span>
+        ${heardView.arabic ? `<bdi class="phoneme-ar" dir="rtl" lang="ar">${heardView.arabic}</bdi>` : ""}
+        ${heardView.latin ? `<bdi class="phoneme-lat" dir="ltr">${heardView.latin}</bdi>` : ""}
+      </div>`);
+  }
+  return `<div class="phoneme-compare">${rows.join("")}</div>`;
+}
+
+function buildMistakeCardsHtml(recs: RecordedMistake[], includeWordPill = false): string {
   return recs
     .map((rec) => {
       const m = explainMistake(rec.event, state.lang);
+      const wordInfo = state.wordRulesByKey.get(rec.key);
       const tsBadge = typeof rec.timeMs === "number" ? ` • ${formatTimeSec(rec.timeMs / 1000)}` : "";
       const cardCls = m.isHifz ? "is-hifz" : rec.level === "possible" ? "is-possible" : "";
+      const wordPill =
+        includeWordPill && wordInfo?.plain
+          ? `<bdi class="mistake-word-pill" dir="rtl" lang="ar">${wordInfo.plain}</bdi>`
+          : "";
       return `
       <div class="coach-card ${cardCls}">
         <div class="coach-card-title">
+          ${wordPill}
           <span>${m.title}</span>
           <span class="coach-badge">${m.badge}</span>
           <span class="coach-badge">${levelTag(rec)}${tsBadge}</span>
         </div>
         <p class="coach-tip">${m.tip}</p>
         ${m.maddSummary ? `<div class="madd-bar">${m.maddSummary}</div>` : ""}
-        ${m.phonemeDiff ? `<div class="phoneme-diff">${m.phonemeDiff}</div>` : ""}
+        ${buildPhonemeCompareHtml(m.expectedView, m.heardView)}
       </div>`;
     })
     .join("");
@@ -890,7 +916,7 @@ function openWordCoachDrawer(key: string) {
     preview.classList.add("hidden");
   }
 
-  let cardsHtml = buildMistakeCardsHtml(recs);
+  let cardsHtml = buildMistakeCardsHtml(recs, false);
 
   for (const rKey of info?.rules || []) {
     const r = TAJWEED_RULES[rKey];
@@ -924,11 +950,10 @@ function openFixAndMasterStudio(surahNum: number, ayahNum: number) {
     $("drillAyahPreview").textContent = `${surahLabel(surahNum)} : ${ayahNum}`;
   }
 
-  // Gather all mistakes on this ayah
   const ayahMistakes = allRecordedMistakes().filter((m) => m.key.startsWith(`${surahNum}:${ayahNum}:`));
   $("drillMistakeCards").innerHTML =
     ayahMistakes.length > 0
-      ? buildMistakeCardsHtml(ayahMistakes)
+      ? buildMistakeCardsHtml(ayahMistakes, true)
       : `<div class="coach-card"><p class="coach-tip">${t().drillStep1}</p></div>`;
 
   const hasMicTake = Boolean(state.lastTakeUrl);
@@ -968,7 +993,6 @@ function openReviewDrawer() {
     openReviewDrawer();
   };
 
-  // Weakness Breakdown Summary
   const summaryEl = $("listDrawerSummary");
   const totalStats = stats.hifz + stats.madd + stats.harakat + stats.makharij + stats.tajweed;
   if (totalStats > 0 || stats.masteredAyahs > 0) {
@@ -1048,7 +1072,9 @@ function openCorrectionsDrawer(showSummary = false, masteredNotice = false) {
     body.innerHTML = entries
       .map((rec) => {
         const m = explainMistake(rec.event, state.lang);
+        const wordInfo = state.wordRulesByKey.get(rec.key);
         const [s, a, w] = rec.key.split(":").map(Number);
+        const wordTxt = wordInfo?.plain ? `${wordInfo.plain} • ` : "";
         const hearMeBtn =
           (rec.source === "mic" || rec.source === "audit") && state.lastTakeUrl
             ? `<button class="mini-btn" data-my-ms="${rec.timeMs ?? 0}">🎤</button>`
@@ -1060,7 +1086,7 @@ function openCorrectionsDrawer(showSummary = false, masteredNotice = false) {
         return `
       <div class="list-row">
         <div class="list-row-info" data-open-word="${rec.key}">
-          <strong>${m.title} (${surahLabel(s)}:${a} #${w})</strong>
+          <strong>${wordTxt}${m.title} (${surahLabel(s)}:${a} #${w})</strong>
           <span class="muted">${m.badge} • ${levelTag(rec)}${m.maddSummary ? ` • ${m.maddSummary}` : ""}</span>
         </div>
         <div class="list-row-actions">
@@ -1094,15 +1120,15 @@ function renderDiagnostics() {
   const sens = SENSITIVITY_MAP[state.sensitivity];
   $("diagSummary").innerHTML = `
     <div><strong>Engine:</strong> ${state.tilawa ? "Loaded" : "Idle"} | <strong>Mode:</strong> ${state.mode} | <strong>Sensitivity:</strong> ${state.sensitivity} (minConf=${sens.minConfidence}, check>=${sens.uncertainMinConf})</div>
-    <div><strong>Model:</strong> ${cap?.modelVersion || "-"} | <strong>Qari:</strong> ${state.reciter} | <strong>Pre-Prime:</strong> ${prePrimeToggle.checked ? "ON" : "OFF"}</div>
-    <div><strong>Session Mistakes:</strong> ${totalMistakeCount()} | <strong>First Lock:</strong> ${state.firstLockedWord ? `${state.firstLockedWord.surah}:${state.firstLockedWord.ayah}:${state.firstLockedWord.word}` : "-"}</div>
+    <div><strong>Model:</strong> ${cap?.modelVersion || "-"} | <strong>Audio Tap:</strong> ${state.audioTapSource} | <strong>First Lock:</strong> ${state.firstLockedWord ? `${state.firstLockedWord.surah}:${state.firstLockedWord.ayah}:${state.firstLockedWord.word}` : "-"}</div>
+    <div><strong>Session Mistakes:</strong> ${totalMistakeCount()} | <strong>Tracked Words:</strong> ${state.wordsTrackedCount}</div>
     <div style="margin-top:4px;"><strong>Supported AI Checks:</strong> ${supported}</div>
   `;
   $("diagLogs").textContent = state.logs.join("\n") || "No events logged yet.";
 }
 
 // =========================================================================
-// TILAWA ENGINE LIFECYCLE, INSTANT PRE-LOCK PRIMING & RETROACTIVE AUDIT
+// TILAWA ENGINE LIFECYCLE, SAFE SAME-SURAH PRIMING & CLEAN OPENING AUDIT
 // =========================================================================
 
 async function isModelLikelyCached(): Promise<boolean> {
@@ -1161,10 +1187,6 @@ async function ensureTilawa() {
   return state.tilawaLoadingPromise;
 }
 
-/**
- * Fetches & decodes a single Husary anchor ayah (Basmala #1 or Ayah N-1) for Instant First-Ayah Pre-Lock Priming.
- * Cached in memory so repeat drills take ~0ms network and ~120ms ONNX compute.
- */
 async function fetchPrimePcm16k(globalAyah: number): Promise<Float32Array | null> {
   const hit = state.primePcmCache.get(globalAyah);
   if (hit) return hit;
@@ -1187,50 +1209,33 @@ async function fetchPrimePcm16k(globalAyah: number): Promise<Float32Array | null
 }
 
 /**
- * Silently feeds an anchor clip (Ayah N-1 for Ayah N > 1, or Basmala for Ayah 1) into the session
- * BEFORE the user starts speaking so ONNX is warmed up AND the tracker is pre-locked onto the opening!
+ * ONLY primes with Ayah N-1 of the SAME Surah when starting mid-Surah (fromAyah > 1).
+ * NEVER feeds Basmala (#1) for Ayah 1, because Surah 1:1 would hijack the tracker to Al-Fatihah!
  */
-async function prePrimeSession(session: any, surahNum: number, fromAyah: number): Promise<number> {
-  if (!prePrimeToggle.checked) return 0;
-
-  // Determine best anchor ayah:
-  // - If starting at Ayah N > 1: use Ayah N-1 (locks tracker right at the exact boundary of Ayah N!)
-  // - If starting at Ayah 1 of Surahs 2..114 (except 9): use Basmala (global ayah 1) to warm ONNX + trigger Surah-start prior!
-  let anchorGlobalAyah: number | null = null;
-  if (fromAyah > 1) {
-    const prevAyah = state.ayahs.find((a) => a.numberInSurah === fromAyah - 1);
-    if (prevAyah) anchorGlobalAyah = prevAyah.number;
-  } else if (surahNum !== 1 && surahNum !== 9) {
-    anchorGlobalAyah = 1; // Basmala
-  }
+async function prePrimeSameSurahOnly(session: any, surahNum: number, fromAyah: number): Promise<number> {
+  if (fromAyah <= 1) return 0;
+  const prevAyah = state.ayahs.find((a) => a.numberInSurah === fromAyah - 1);
+  if (!prevAyah) return 0;
 
   state.isPriming = true;
   let pushedSamples = 0;
   try {
-    const pcm = anchorGlobalAyah ? await fetchPrimePcm16k(anchorGlobalAyah) : null;
+    const pcm = await fetchPrimePcm16k(prevAyah.number);
     if (pcm && pcm.length > 0) {
-      // Cap prime audio to last 6 seconds (plenty to lock onto end of Ayah N-1 or full Basmala)
-      const maxSamples = 16000 * 6;
-      const sliceToUse = pcm.length > maxSamples ? pcm.subarray(pcm.length - maxSamples) : pcm;
+      const maxSamples = 16000 * 5;
+      const slice = pcm.length > maxSamples ? pcm.subarray(pcm.length - maxSamples) : pcm;
       const CHUNK = 4800;
-      for (let i = 0; i < sliceToUse.length; i += CHUNK) {
-        const c = sliceToUse.subarray(i, Math.min(i + CHUNK, sliceToUse.length));
-        await session.pushAudio(c, 16000);
-        pushedSamples += c.length;
+      for (let i = 0; i < slice.length; i += CHUNK) {
+        await session.pushAudio(slice.subarray(i, Math.min(i + CHUNK, slice.length)), 16000);
+        pushedSamples += Math.min(CHUNK, slice.length - i);
       }
-      // Small 250ms quiet gap before user starts speaking
-      const gap = new Float32Array(4000);
+      const gap = new Float32Array(3200);
       await session.pushAudio(gap, 16000);
       pushedSamples += gap.length;
-      logEvent(`Pre-primed session with anchor #${anchorGlobalAyah} (${(pushedSamples / 16000).toFixed(1)}s)`);
-    } else {
-      // Offline warm-up: push 300ms silence to JIT-warm ONNX WASM kernels
-      const warm = new Float32Array(4800);
-      await session.pushAudio(warm, 16000);
-      pushedSamples += warm.length;
+      logEvent(`Pre-locked mid-surah using same-surah Ayah ${surahNum}:${fromAyah - 1}`);
     }
   } catch (err: any) {
-    logEvent(`Pre-prime skipped: ${err?.message || err}`);
+    logEvent(`Same-surah prime skipped: ${err?.message || err}`);
   } finally {
     state.isPriming = false;
   }
@@ -1238,14 +1243,14 @@ async function prePrimeSession(session: any, surahNum: number, fromAyah: number)
 }
 
 /**
- * Retroactive First-Ayah Audit:
- * If the live tracker took time to lock (missing the first words of fromAyah),
- * run a fast offline verification pass over the opening 14s of the user's recorded mic audio.
+ * Clean Retroactive Opening Audit (Zero Basmala hijacking!):
+ * If live tracking locked after Word 2 of fromAyah, replays the recorded opening cleanly
+ * through a fresh Declared-Surah session so Ayah 1 mistakes are recovered.
  */
 async function auditSkippedOpeningWords(pcm16k: Float32Array, range: { surah: number; fromAyah: number; toAyah: number }) {
   if (!state.tilawa || pcm16k.length < 16000 * 1.5) return;
   showStatus(t().auditingOpening, false, false, false);
-  logEvent(`Running retroactive opening audit on Surah ${range.surah}:${range.fromAyah}...`);
+  logEvent(`Running clean opening audit on Surah ${range.surah}:${range.fromAyah}...`);
 
   const sens = SENSITIVITY_MAP[state.sensitivity];
   let auditSession: any = null;
@@ -1255,13 +1260,12 @@ async function auditSkippedOpeningWords(pcm16k: Float32Array, range: { surah: nu
       { surah: range.surah, fromAyah: range.fromAyah, toAyah: auditEndAyah },
       {
         pronunciation: pronunciationToggle.checked,
-        confirm: { after: "delay", ms: 700 },
-        minConfidence: Math.max(0.28, sens.minConfidence - 0.05),
+        confirm: { after: "next-word" },
+        minConfidence: Math.max(0.22, sens.minConfidence),
         countSelfCorrections: true
       }
     );
 
-    let primeMs = 0;
     const caught: any[] = [];
     const unsub = auditSession.subscribe((e: any) => {
       if (state.isPriming) return;
@@ -1277,10 +1281,8 @@ async function auditSkippedOpeningWords(pcm16k: Float32Array, range: { surah: nu
       }
     });
 
-    primeMs = await prePrimeSession(auditSession, range.surah, range.fromAyah);
-
-    // Push first 14 seconds of the user's recorded take at high speed
-    const maxLen = Math.min(pcm16k.length, 16000 * 14);
+    const primeMs = await prePrimeSameSurahOnly(auditSession, range.surah, range.fromAyah);
+    const maxLen = Math.min(pcm16k.length, 16000 * 16);
     const CHUNK = 4800;
     for (let i = 0; i < maxLen; i += CHUNK) {
       await auditSession.pushAudio(pcm16k.subarray(i, Math.min(i + CHUNK, maxLen)), 16000);
@@ -1303,13 +1305,102 @@ async function auditSkippedOpeningWords(pcm16k: Float32Array, range: { surah: nu
       recordMistakeEvent(evCopy, "audit", item.level, false);
       if (totalMistakeCount() > before) added += 1;
     }
-    logEvent(`Opening audit complete: +${added} opening mistakes caught`);
+    logEvent(`Opening audit done: +${added} opening mistakes recovered`);
   } catch (err: any) {
     logEvent(`Opening audit note: ${err?.message || err}`);
   } finally {
     state.isPriming = false;
     try { auditSession?.dispose(); } catch {}
     hideStatus();
+  }
+}
+
+/** Passively taps audio flowing into Tilawa's native session for Hear Myself + Mic Meter + Opening Audit */
+function attachPassiveAudioTap(session: any, epoch: number) {
+  const maxRecordSamples = 16000 * 300;
+  const captureChunk = (samples: Float32Array, sampleRate: number) => {
+    if (!state.listening || state.isPriming || epoch !== state.sessionEpoch || !samples?.length) return;
+    // Live RMS meter
+    let sum = 0;
+    const step = Math.max(1, Math.floor(samples.length / 64));
+    let count = 0;
+    for (let i = 0; i < samples.length; i += step) {
+      sum += samples[i] * samples[i];
+      count++;
+    }
+    const rms = Math.sqrt(sum / Math.max(1, count));
+    micMeterWrap.classList.remove("hidden");
+    micMeterBar.style.width = `${Math.max(4, Math.min(100, Math.round(rms * 420)))}%`;
+
+    if (state.recordedMicSamples < maxRecordSamples) {
+      const pcm16 = resampleChunkTo16k(samples, sampleRate || 16000);
+      state.recordedMicChunks.push(pcm16);
+      state.recordedMicSamples += pcm16.length;
+    }
+  };
+
+  try {
+    if (typeof session.onAudio === "function") {
+      session.onAudio((samples: Float32Array, sr: number) => captureChunk(samples, sr));
+      state.audioTapSource = "session.onAudio";
+      return;
+    }
+  } catch {}
+
+  try {
+    if (typeof session.pushAudio === "function") {
+      const origPush = session.pushAudio.bind(session);
+      session.pushAudio = (samples: Float32Array, sr: number) => {
+        try { captureChunk(samples, sr); } catch {}
+        return origPush(samples, sr);
+      };
+      state.audioTapSource = "pushAudio-wrap";
+    }
+  } catch {
+    state.audioTapSource = "none";
+  }
+}
+
+function startFallbackStreamMeter(stream?: MediaStream) {
+  stopFallbackStreamMeter();
+  if (!stream) return;
+  try {
+    const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
+    micAnalyserCtx = new AudioCtx();
+    const src = micAnalyserCtx.createMediaStreamSource(stream);
+    const analyser = micAnalyserCtx.createAnalyser();
+    analyser.fftSize = 256;
+    src.connect(analyser);
+    const data = new Uint8Array(analyser.frequencyBinCount);
+    micMeterWrap.classList.remove("hidden");
+
+    const tick = () => {
+      if (!state.listening || !micAnalyserCtx) return;
+      analyser.getByteTimeDomainData(data);
+      let sum = 0;
+      for (let i = 0; i < data.length; i++) {
+        const v = (data[i] - 128) / 128;
+        sum += v * v;
+      }
+      const rms = Math.sqrt(sum / data.length);
+      micMeterBar.style.width = `${Math.max(4, Math.min(100, Math.round(rms * 420)))}%`;
+      micAnalyserRaf = requestAnimationFrame(tick);
+    };
+    micAnalyserRaf = requestAnimationFrame(tick);
+  } catch {}
+}
+
+function stopFallbackStreamMeter() {
+  if (micAnalyserRaf) {
+    cancelAnimationFrame(micAnalyserRaf);
+    micAnalyserRaf = 0;
+  }
+  micMeterWrap.classList.add("hidden");
+  micMeterBar.style.width = "4%";
+  if (micAnalyserCtx) {
+    const c = micAnalyserCtx;
+    micAnalyserCtx = null;
+    try { void c.close(); } catch {}
   }
 }
 
@@ -1359,7 +1450,7 @@ function recordMistakeEvent(
       recordMistakeCategory(errorClass);
     }
     logEvent(`${source.toUpperCase()} ${level.toUpperCase()} [${errorClass}] at ${key} (conf=${confidence.toFixed(2)})`);
-    if (notifyLive && (level === "confirmed" || (level === "possible" && confidence >= 0.7))) {
+    if (notifyLive && (level === "confirmed" || (level === "possible" && confidence >= 0.65))) {
       showLiveToast(savedRec);
     }
   }
@@ -1419,6 +1510,21 @@ function handleCheckerEvent(e: any, source: "mic" | "audio", notifyLive: boolean
   }
 }
 
+/** Finds best candidate matching the user's selected Surah even while tracker is acquiring/ambiguous (e.g. Surah 105 vs 89!) */
+function pickDeclaredSurahCandidate(e: any): WordCoord | null {
+  if (state.mode !== "surah" || !state.activeSessionRange) return null;
+  const targetSurah = state.activeSessionRange.surah;
+  if (Array.isArray(e.observed)) {
+    for (const cand of e.observed) {
+      const w = normalizeWordCoord(cand?.word || cand);
+      if (w && w.surah === targetSurah) return w;
+    }
+  }
+  const exp = normalizeWordCoord(e.expected);
+  if (exp && exp.surah === targetSurah) return exp;
+  return null;
+}
+
 function handleLiveEngineEvent(e: any, epoch: number) {
   if (epoch !== state.sessionEpoch || state.isPriming) return;
   try {
@@ -1431,25 +1537,12 @@ function handleLiveEngineEvent(e: any, epoch: number) {
     if (e.type === "position") {
       const s = t();
       const observedWord = normalizeWordCoord(e.observed?.[0]?.word || e.observed?.[0]);
-      const expectedWord = normalizeWordCoord(e.expected);
-      const topConf = Number(e.observed?.[0]?.confidence ?? 0);
 
       if (observedWord && observedWord.surah !== state.surah) {
         prefetchSurah(observedWord.surah);
       }
 
-      if (e.state === "acquiring") {
-        trackerState.textContent = s.acquiring;
-        if (observedWord && observedWord.surah === state.surah && topConf >= 0.3) {
-          highlightWord(observedWord.surah, observedWord.ayah, observedWord.word, true);
-        } else if (expectedWord && expectedWord.surah === state.surah) {
-          highlightWord(expectedWord.surah, expectedWord.ayah, expectedWord.word, true);
-        }
-      } else if (e.state === "ambiguous") {
-        trackerState.textContent = s.ambiguous;
-      } else if (e.state === "lost") {
-        trackerState.textContent = s.lost;
-      } else if (e.state === "locked" && observedWord) {
+      if (e.state === "locked" && observedWord) {
         if (!state.firstLockedWord) {
           state.firstLockedWord = observedWord;
           logEvent(`First live lock at ${observedWord.surah}:${observedWord.ayah}:${observedWord.word}`);
@@ -1461,6 +1554,24 @@ function handleLiveEngineEvent(e: any, epoch: number) {
         } else {
           highlightWord(observedWord.surah, observedWord.ayah, observedWord.word, false);
         }
+        return;
+      }
+
+      // During acquiring or ambiguous (like Surah 105:1 words 1-5 shared with Surah 89:6),
+      // immediately track the open Surah's matching candidate so Word 1..5 follow live!
+      if (e.state === "acquiring" || e.state === "ambiguous") {
+        const surahCand = pickDeclaredSurahCandidate(e);
+        if (surahCand) {
+          trackerState.textContent = s.locked;
+          highlightWord(surahCand.surah, surahCand.ayah, surahCand.word, false);
+        } else {
+          trackerState.textContent = e.state === "ambiguous" ? s.ambiguous : s.acquiring;
+        }
+        return;
+      }
+
+      if (e.state === "lost") {
+        trackerState.textContent = s.lost;
       }
       return;
     }
@@ -1471,140 +1582,6 @@ function handleLiveEngineEvent(e: any, epoch: number) {
   } catch (err: any) {
     logEvent(`Event handler error: ${err?.message || err}`);
   }
-}
-
-// =========================================================================
-// CLEAN DIRECT MICROPHONE CAPTURE (16kHz SINGLE-FLIGHT + VOICE RECORDER)
-// =========================================================================
-
-async function pumpMicToTilawa(epoch: number) {
-  if (micPumpInFlight) return;
-  micPumpInFlight = true;
-  try {
-    while (micPumpQueue.length > 0 && state.listening && state.session && epoch === state.sessionEpoch) {
-      const chunks = micPumpQueue;
-      micPumpQueue = [];
-      const total = micPumpSamples;
-      micPumpSamples = 0;
-
-      const merged = new Float32Array(total);
-      let off = 0;
-      for (const c of chunks) {
-        merged.set(c, off);
-        off += c.length;
-      }
-      await state.session.pushAudio(merged, 16000);
-    }
-  } catch (err: any) {
-    if (epoch === state.sessionEpoch) {
-      logEvent(`Mic pushAudio error: ${err?.message || err}`);
-    }
-  } finally {
-    micPumpInFlight = false;
-  }
-}
-
-async function teardownMicPipeline() {
-  micPumpQueue = [];
-  micPumpSamples = 0;
-  if (micProcessorNode) {
-    micProcessorNode.onaudioprocess = null;
-    try { micSourceNode?.disconnect(micProcessorNode); } catch {}
-    try { micProcessorNode.disconnect(); } catch {}
-    micProcessorNode = null;
-  }
-  if (micSourceNode) {
-    try { micSourceNode.disconnect(); } catch {}
-    micSourceNode = null;
-  }
-  if (micSilentGain) {
-    try { micSilentGain.disconnect(); } catch {}
-    micSilentGain = null;
-  }
-  if (micAudioCtx) {
-    const c = micAudioCtx;
-    micAudioCtx = null;
-    try { await c.close(); } catch {}
-  }
-  if (micStream) {
-    micStream.getTracks().forEach((tr) => { try { tr.stop(); } catch {} });
-    micStream = null;
-  }
-  micMeterWrap.classList.add("hidden");
-  micMeterBar.style.width = "4%";
-}
-
-async function startMicPipeline(epoch: number) {
-  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-    const err: any = new Error("Microphone unavailable");
-    err.reason = window.isSecureContext ? "unavailable" : "insecure-context";
-    throw err;
-  }
-
-  let stream: MediaStream;
-  try {
-    stream = await navigator.mediaDevices.getUserMedia({
-      audio: {
-        channelCount: 1,
-        echoCancellation: true,
-        noiseSuppression: true,
-        autoGainControl: true
-      }
-    });
-  } catch (gErr: any) {
-    const err: any = new Error(gErr?.message || "Microphone permission denied");
-    err.reason = gErr?.name === "NotAllowedError" || gErr?.name === "PermissionDeniedError" ? "denied" : "unavailable";
-    throw err;
-  }
-
-  micStream = stream;
-  const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
-  micAudioCtx = new AudioCtx();
-  if (micAudioCtx.state === "suspended") await micAudioCtx.resume();
-
-  micSourceNode = micAudioCtx.createMediaStreamSource(stream);
-  micSilentGain = micAudioCtx.createGain();
-  micSilentGain.gain.value = 0;
-  micProcessorNode = micAudioCtx.createScriptProcessor(2048, 1, 1);
-
-  const srcRate = micAudioCtx.sampleRate;
-  const maxRecordSamples = 16000 * 300; // cap live voice recording at 5 min (~19 MB)
-  micMeterWrap.classList.remove("hidden");
-
-  micProcessorNode.onaudioprocess = (ev) => {
-    if (!state.listening || epoch !== state.sessionEpoch) return;
-    const raw = ev.inputBuffer.getChannelData(0);
-
-    // Live Mic Volume Meter
-    let sum = 0;
-    for (let i = 0; i < raw.length; i += 4) sum += raw[i] * raw[i];
-    const rms = Math.sqrt(sum / (raw.length / 4));
-    const pct = Math.max(4, Math.min(100, Math.round(rms * 420)));
-    micMeterBar.style.width = `${pct}%`;
-
-    const pcm16 = resampleChunkTo16k(raw, srcRate);
-
-    // Save clean 16kHz copy for "Hear Myself" & retroactive Ayah-1 audit
-    if (state.recordedMicSamples < maxRecordSamples) {
-      state.recordedMicChunks.push(pcm16);
-      state.recordedMicSamples += pcm16.length;
-    }
-
-    // Queue for Tilawa (~180ms chunks = fast real-time tracking, low overhead)
-    if (micPumpSamples > 16000 * 1.2) {
-      micPumpQueue.shift();
-      micPumpSamples = micPumpQueue.reduce((acc, x) => acc + x.length, 0);
-    }
-    micPumpQueue.push(pcm16);
-    micPumpSamples += pcm16.length;
-    if (micPumpSamples >= 2880) {
-      void pumpMicToTilawa(epoch);
-    }
-  };
-
-  micSourceNode.connect(micProcessorNode);
-  micProcessorNode.connect(micSilentGain);
-  micSilentGain.connect(micAudioCtx.destination);
 }
 
 function stopAudioSyncLoop() {
@@ -1633,7 +1610,13 @@ async function stopAllSessions(disposeEngineOnFault = false, showSummaryAfterMic
   state.sessionEpoch += 1;
   state.listening = false;
   stopAudioSyncLoop();
-  await teardownMicPipeline();
+  stopFallbackStreamMeter();
+
+  const mic = state.mic;
+  state.mic = null;
+  if (mic) {
+    try { await mic.stop(); } catch (err: any) { logEvent(`mic.stop note: ${err?.message || err}`); }
+  }
 
   const session = state.session;
   state.session = null;
@@ -1658,7 +1641,7 @@ async function stopAllSessions(disposeEngineOnFault = false, showSummaryAfterMic
     state.wakeLock = null;
   }
 
-  // Finalize recorded user voice into playable WAV Blob for "Hear Myself"
+  // Finalize tapped mic audio into WAV Blob for "Hear Myself" & opening audit
   let recordedPcm: Float32Array | null = null;
   if (wasListening && state.recordedMicSamples > 4000) {
     const encoded = encodePcm16kToWavBlob(state.recordedMicChunks);
@@ -1666,14 +1649,14 @@ async function stopAllSessions(disposeEngineOnFault = false, showSummaryAfterMic
     state.lastTakePcm = recordedPcm;
     if (state.lastTakeUrl) URL.revokeObjectURL(state.lastTakeUrl);
     state.lastTakeUrl = URL.createObjectURL(encoded.blob);
-    logEvent(`Saved user voice take (${(recordedPcm.length / 16000).toFixed(1)}s) for side-by-side playback`);
+    logEvent(`Saved user voice take (${(recordedPcm.length / 16000).toFixed(1)}s via ${state.audioTapSource})`);
   }
   state.recordedMicChunks = [];
   state.recordedMicSamples = 0;
 
   state.suspectedById.clear();
-  document.querySelectorAll(".qword.warn-suspected, .qword.preview").forEach((el) =>
-    el.classList.remove("warn-suspected", "preview")
+  document.querySelectorAll(".qword.warn-suspected, .qword.preview, .qword.start-cue").forEach((el) =>
+    el.classList.remove("warn-suspected", "preview", "start-cue")
   );
   reciteBtn.classList.remove("listening");
 
@@ -1681,7 +1664,7 @@ async function stopAllSessions(disposeEngineOnFault = false, showSummaryAfterMic
     await disposeTilawaEngine();
   }
 
-  // Retroactive First-Ayah Audit: if live lock skipped the opening words of fromAyah, audit them automatically!
+  // Clean Retroactive Opening Audit if live lock started late (no Basmala!)
   if (wasListening && !disposeEngineOnFault && prevRange && recordedPcm) {
     const missedOpening =
       !firstLock ||
@@ -1694,7 +1677,6 @@ async function stopAllSessions(disposeEngineOnFault = false, showSummaryAfterMic
     }
   }
 
-  // Check Single-Ayah Drill Mastery
   let mastered = false;
   if (wasListening && wasDrill && prevRange && state.wordsTrackedCount > 0 && totalMistakeCount() === 0) {
     removeWeakAyah(prevRange.surah, prevRange.fromAyah);
@@ -1715,7 +1697,7 @@ function buildSessionPolicy(): any {
   const sens = SENSITIVITY_MAP[state.sensitivity];
   return {
     pronunciation: pronunciationToggle.checked,
-    confirm: { after: "delay", ms: 850 },
+    confirm: { after: "next-word" },
     minConfidence: sens.minConfidence,
     countSelfCorrections: sens.countSelfCorrections
   };
@@ -1729,7 +1711,7 @@ function createConfiguredSession(tilawa: any, useDeclaredSurah: boolean) {
     const fromAyah = Math.max(1, Math.min(maxAyah, Number(fromAyahInput.value) || 1));
     const toAyah = Math.max(fromAyah, Math.min(maxAyah, Number(toAyahInput.value) || maxAyah));
     state.activeSessionRange = { surah: state.surah, fromAyah, toAyah };
-    logEvent(`Session: Declared Surah ${state.surah} (${fromAyah}-${toAyah}), pron=${policy.pronunciation}, sens=${state.sensitivity}`);
+    logEvent(`Session: Declared Surah ${state.surah} (${fromAyah}-${toAyah}), pron=${policy.pronunciation}, sens=${state.sensitivity}, minConf=${policy.minConfidence}`);
     return tilawa.startMemorization({ surah: state.surah, fromAyah, toAyah }, policy);
   }
   state.activeSessionRange = null;
@@ -1737,7 +1719,7 @@ function createConfiguredSession(tilawa: any, useDeclaredSurah: boolean) {
   return tilawa.startFreeRecitation(policy);
 }
 
-// Live Microphone Recitation Start / Stop
+// Live Microphone Recitation using Tilawa's native pristine tilawa.listen() pipeline!
 reciteBtn.addEventListener("click", async () => {
   if (state.busy) return;
   setButtonsBusy(true);
@@ -1745,7 +1727,7 @@ reciteBtn.addEventListener("click", async () => {
   try {
     if (state.listening) {
       await stopAllSessions(false, true);
-      await new Promise((r) => setTimeout(r, 150));
+      await new Promise((r) => setTimeout(r, 200));
       return;
     }
 
@@ -1759,7 +1741,25 @@ reciteBtn.addEventListener("click", async () => {
     hideStatus();
     liveToast.classList.add("hidden");
 
-    const tilawa = await ensureTilawa();
+    // Capture microphone permission synchronously inside tap gesture
+    let prepared: any = null;
+    try {
+      prepared = prepareMicrophone();
+    } catch (prepErr: any) {
+      if (prepErr?.reason === "insecure-context") {
+        showStatus(t().micInsecure, true, false, false);
+        return;
+      }
+      prepared = null;
+    }
+
+    let tilawa: any;
+    try {
+      tilawa = await ensureTilawa();
+    } catch (loadErr) {
+      prepared?.release?.();
+      throw loadErr;
+    }
 
     state.mistakesByKey.clear();
     state.suspectedById.clear();
@@ -1771,33 +1771,66 @@ reciteBtn.addEventListener("click", async () => {
     state.primeOffsetMs = 0;
     updateMistakeCounter();
     document.querySelectorAll(".qword").forEach((el) =>
-      el.classList.remove("active", "passed", "preview", "warn-hifz", "warn-tajweed", "warn-possible", "warn-suspected")
+      el.classList.remove("active", "passed", "preview", "start-cue", "warn-hifz", "warn-tajweed", "warn-possible", "warn-suspected")
     );
 
     const useDeclared = state.mode === "surah";
-    const epoch = ++state.sessionEpoch;
-    const session = createConfiguredSession(tilawa, useDeclared);
-    const unsub = session.subscribe((e: any) => handleLiveEngineEvent(e, epoch));
-    state.session = session;
-    state.unsubscribe = typeof unsub === "function" ? unsub : null;
 
-    // Pre-prime BEFORE opening mic so Ayah 1 / Ayah N locks immediately with 0 cold-start lag!
-    if (useDeclared && state.activeSessionRange) {
-      trackerState.textContent = t().primingStatus;
-      state.primeOffsetMs = await prePrimeSession(session, state.activeSessionRange.surah, state.activeSessionRange.fromAyah);
+    const startAttempt = async (engine: any, prep: any) => {
+      const epoch = ++state.sessionEpoch;
+      const session = createConfiguredSession(engine, useDeclared);
+      const unsub = session.subscribe((e: any) => handleLiveEngineEvent(e, epoch));
+      state.session = session;
+      state.unsubscribe = typeof unsub === "function" ? unsub : null;
+
+      // Only pre-prime mid-Surah (fromAyah > 1) using Ayah N-1 of the SAME Surah — NEVER Basmala (#1)!
+      if (useDeclared && state.activeSessionRange && state.activeSessionRange.fromAyah > 1) {
+        trackerState.textContent = t().primingStatus;
+        state.primeOffsetMs = await prePrimeSameSurahOnly(session, state.activeSessionRange.surah, state.activeSessionRange.fromAyah);
+      }
+
+      // Attach passive audio tap AFTER any pre-priming so recorded take starts at user's voice
+      attachPassiveAudioTap(session, epoch);
+
+      const listenOpts: any = {
+        onError: (err: any) => {
+          logEvent(`Mic inference error: ${err?.message || err}`);
+          showStatus(`Engine alert: ${err?.message || err}`, true, false, true);
+        }
+      };
+      if (prep) listenOpts.prepared = prep;
+
+      state.listening = true;
+      const mic = await engine.listen(session, listenOpts);
+      state.mic = mic;
+      if (prep?.stream && state.audioTapSource === "none") startFallbackStreamMeter(prep.stream);
+    };
+
+    try {
+      await startAttempt(tilawa, prepared);
+    } catch (firstErr: any) {
+      state.listening = false;
+      prepared?.release?.();
+      if (firstErr?.reason === "denied" || firstErr?.reason === "insecure-context") throw firstErr;
+      logEvent(`First mic start failed (${firstErr?.message || firstErr}), recovering engine...`);
+      await stopAllSessions(true);
+      await new Promise((r) => setTimeout(r, 250));
+      tilawa = await ensureTilawa();
+      await startAttempt(tilawa, null);
     }
 
-    // Start mic pipeline
-    state.listening = true;
-    try {
-      await startMicPipeline(epoch);
-    } catch (micErr) {
-      state.listening = false;
-      throw micErr;
+    // Visually cue Word 1 of starting Ayah immediately so user knows focus is ready on Word 1
+    if (useDeclared && state.activeSessionRange) {
+      const startKey = `${state.activeSessionRange.surah}:${state.activeSessionRange.fromAyah}:1`;
+      const startEl = document.querySelector(`[data-w="${startKey}"]`);
+      if (startEl) {
+        startEl.classList.add("start-cue");
+        startEl.scrollIntoView({ behavior: "smooth", block: "center" });
+      }
     }
 
     reciteBtn.classList.add("listening");
-    trackerState.textContent = state.primeOffsetMs > 0 ? t().speakNowLocked : t().acquiring;
+    trackerState.textContent = t().reciteFromStart;
 
     if ("wakeLock" in navigator) {
       try { state.wakeLock = await (navigator as any).wakeLock.request("screen"); } catch {}
@@ -1979,7 +2012,7 @@ scanPlayAudioBtn.addEventListener("click", async () => {
     state.lastToastAudioIdx = -1;
     updateMistakeCounter();
     document.querySelectorAll(".qword").forEach((el) =>
-      el.classList.remove("active", "passed", "preview", "warn-hifz", "warn-tajweed", "warn-possible", "warn-suspected")
+      el.classList.remove("active", "passed", "preview", "start-cue", "warn-hifz", "warn-tajweed", "warn-possible", "warn-suspected")
     );
 
     const epoch = ++state.sessionEpoch;
@@ -1997,8 +2030,13 @@ scanPlayAudioBtn.addEventListener("click", async () => {
         state.capabilities = e;
         return;
       }
-      if (e.type === "position" && e.state === "locked") {
-        const w = normalizeWordCoord(e.observed?.[0]?.word || e.observed?.[0]);
+      if (e.type === "position") {
+        const w =
+          e.state === "locked"
+            ? normalizeWordCoord(e.observed?.[0]?.word || e.observed?.[0])
+            : useDeclared
+              ? pickDeclaredSurahCandidate(e)
+              : null;
         if (w) {
           prefetchSurah(w.surah);
           const rawMs = typeof e.timeMs === "number" ? e.timeMs : state.audioScannedMs + primeMs;
@@ -2019,9 +2057,8 @@ scanPlayAudioBtn.addEventListener("click", async () => {
     const unsub = session.subscribe(recordScanEvent);
     state.unsubscribe = typeof unsub === "function" ? unsub : null;
 
-    // Pre-prime uploaded audio too when matching against open Surah so Ayah 1 isn't skipped!
-    if (useDeclared && state.activeSessionRange) {
-      primeMs = await prePrimeSession(session, state.activeSessionRange.surah, state.activeSessionRange.fromAyah);
+    if (useDeclared && state.activeSessionRange && state.activeSessionRange.fromAyah > 1) {
+      primeMs = await prePrimeSameSurahOnly(session, state.activeSessionRange.surah, state.activeSessionRange.fromAyah);
     }
 
     setButtonsBusy(false);
@@ -2088,7 +2125,6 @@ scanPlayAudioBtn.addEventListener("click", async () => {
 // UI EVENTS & LEARNING STUDIO HANDLERS
 // =========================================================================
 
-// Play Qari Surah / Selected Range button (activates Hovering Player Dock)
 $("playQariSurahBtn").addEventListener("click", () => {
   if (state.ayahs.length === 0) return;
   const fromAyah = Math.max(1, Number(fromAyahInput.value) || 1);
@@ -2169,7 +2205,6 @@ $("coachFixMistakeBtn").addEventListener("click", () => {
 });
 $("coachClose").addEventListener("click", () => coachDrawer.classList.add("hidden"));
 
-// Fix & Master Studio buttons
 $("drillCloseBtn").addEventListener("click", () => drillModal.classList.add("hidden"));
 drillModal.addEventListener("click", (ev) => {
   if (ev.target === drillModal) drillModal.classList.add("hidden");

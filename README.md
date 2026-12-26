@@ -1,7 +1,7 @@
-# Tilawa Lisan-ud-Dawat Web (v3.0)
+# Tilawa Lisan-ud-Dawat Web (v3.1)
 
-Offline-capable, on-device Quran recitation, Tajweed, Makharij, and active mistake-correction web app in Lisan-ud-Dawat, Gujarati, and English.
+Offline-capable, on-device Quran recitation, Tajweed, Makharij, and mistake-correction web app in Lisan-ud-Dawat, Gujarati, and English.
 
-- **Instant First-Ayah Lock & Opening Audit:** Pre-primes Tilawa v6 silently with Basmala (for Ayah 1) or Ayah N-1 (for Ayah > 1) before you start speaking, plus runs an automatic retroactive opening audit on Stop if live lock missed opening words.
-- **10 Qaris (Husary & Minshawi Default) + Hovering Player Dock:** Continuous Surah/Range playback with Husary (Murattal & Mujawwad), Minshawi (Murattal & Mujawwad), Alafasy, Abdul Basit, Hudhaify, Maher Al-Muaiqly, and Muhammad Ayyoub — plus uploaded audio scanning with a floating player bar that stays visible while scrolling long Surahs.
-- **Fix & Master Mistake Correction Studio:** Records your live voice locally so you can compare **Hear Myself** vs **Hear Qari (1.0× or 0.8× slow)**, drill single ayahs until scoring 0 mistakes (auto-mastery), and track your personal weakness profile across Makharij, Harakat, Madd, Hifz, and Tajweed.
+- **Fixed First-Ayah Detection & Word-1 Tracking (v3.1):** Uses Tilawa's native `tilawa.listen()` audio pipeline (no Basmala hijacking, no linear resampling distortion), tracks Word 1..5 live even on shared openings like Surah Al-Fil (`105:1` vs `89:6`), uses `next-word` confirmation with high-sensitivity thresholds (`0.25` / `0.45`), and runs a clean opening audit if live lock starts late.
+- **Zero Garbled Phonemes:** Cleanly converts Tilawa's mixed Arabic+Latin `tilawa-hafs-v6-45` phoneme stream into BiDi-isolated pure Arabic (`تَرَ` vs `طَرَ`) and pure Latin (`tara` vs `ṭara`), paired with the exact Mushaf word pill on every mistake card.
+- **10 Qaris + Hovering Player + Fix & Master Studio:** Husary, Minshawi, Alafasy, Abdul Basit, Hudhaify, and more — with side-by-side **Hear Myself** vs **Hear Qari (1.0× / 0.8×)** comparison.
