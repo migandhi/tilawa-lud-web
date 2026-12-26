@@ -31,14 +31,14 @@
       </div>
     </header>
 
-    <!-- Clear 3-Tab Mode Selector -->
+    <!-- 3-Tab Mode Selector -->
     <nav class="mode-tabs" aria-label="Practice Mode">
-      <button type="button" class="mode-tab active" data-mode="surah" id="tabModeSurah">📖 <span id="lblTabSurah">سورت مشق (مضبوط چیک)</span></button>
+      <button type="button" class="mode-tab active" data-mode="surah" id="tabModeSurah">📖 <span id="lblTabSurah">سورت مشق</span></button>
       <button type="button" class="mode-tab" data-mode="free" id="tabModeFree">🕌 <span id="lblTabFree">آزاد تلاوت</span></button>
-      <button type="button" class="mode-tab" data-mode="audio" id="tabModeAudio">🎧 <span id="lblTabAudio">میری آڈیو چیک</span></button>
+      <button type="button" class="mode-tab" data-mode="audio" id="tabModeAudio">🎧 <span id="lblTabAudio">قاری / میری آڈیو</span></button>
     </nav>
 
-    <!-- Primary Passage & Sensitivity Toolbar -->
+    <!-- Passage, Quick Qari & Sensitivity Toolbar -->
     <section class="toolbar">
       <select id="surahSelect" aria-label="Surah"></select>
       <div id="ayahRangeBox" class="range-box">
@@ -63,6 +63,10 @@
         <span id="lblPronMode">تجوید و مخارج AI</span>
       </label>
       <label class="pill-toggle">
+        <input type="checkbox" id="prePrimeToggle" checked />
+        <span id="lblPrePrime">پہلی آیت فوری لاک</span>
+      </label>
+      <label class="pill-toggle">
         <input type="checkbox" id="hifzToggle" />
         <span id="lblHifzMode">حفظ موڈ</span>
       </label>
@@ -73,60 +77,73 @@
       <button id="reviewBtn" class="pill-btn hidden"></button>
     </section>
 
-    <!-- Uploaded Audio Analyzer & 0ms Instant Sync Player -->
+    <!-- Qari Recitation + Uploaded Audio Studio Panel -->
     <section id="ownAudioPanel" class="panel hidden">
-      <div class="panel-row">
-        <label class="file-btn">
-          📂 <span id="lblPickAudio">اپنی آڈیو فائل چُنو (MP3 / WAV / M4A)</span>
-          <input type="file" id="localAudioInput" accept="audio/*" hidden />
-        </label>
-        <span id="localAudioName" class="muted"></span>
-      </div>
-
-      <div id="audioModeRow" class="panel-row hidden">
-        <label class="pill-toggle">
-          <input type="checkbox" id="audioMatchSurahToggle" checked />
-          <span id="lblAudioMatchSurah">کھُلی ہوئی سورت سی ملاوی نے غلطیاں پکڑو (2× بہتر)</span>
-        </label>
-      </div>
-
-      <audio id="localAudioEl" controls class="full-audio hidden"></audio>
-
-      <div id="localAudioControls" class="panel-row hidden">
-        <button id="scanPlayAudioBtn" class="mini-btn accent">⚡ <span id="lblScanPlay">فوری فالو + غلطی چیک</span></button>
-        <button id="stopScanBtn" class="mini-btn danger hidden">⏹ <span id="lblStopScan">بند کرو</span></button>
-        <button id="skipBackBtn" class="mini-btn">-5s</button>
-        <button id="skipFwdBtn" class="mini-btn">+5s</button>
-        <button id="speedBtn" class="mini-btn">1.0x</button>
-        <button id="loopABtn" class="mini-btn">A</button>
-        <button id="loopBBtn" class="mini-btn">B</button>
-        <button id="loopClearBtn" class="mini-btn">✕ Loop</button>
-      </div>
-
-      <div id="scanProgressWrap" class="scan-progress hidden">
-        <div class="status-row">
-          <span id="scanProgressText" class="muted"></span>
-          <strong id="scanMistakeCount"></strong>
+      <!-- Part A: Built-in Qari Surah Player (Husary / Minshawi / 10 Qaris) -->
+      <div class="subpanel">
+        <strong class="subpanel-title">🕌 <span id="lblQariSection">قاری نی تلاوت سُنو (حصری / منشاوی)</span></strong>
+        <div class="panel-row">
+          <small id="lblCdnReciter" class="muted">قاری چُنو:</small>
+          <select id="reciterSelect" class="flex-select"></select>
+          <label class="sync-label">
+            <span id="lblRepeat">تکرار:</span>
+            <select id="qariRepeatSelect">
+              <option value="1">1×</option>
+              <option value="2">2×</option>
+              <option value="3">3×</option>
+              <option value="0">∞</option>
+            </select>
+          </label>
+          <button id="playQariSurahBtn" class="mini-btn accent">▶ <span id="lblPlaySurah">سورت / آیات سُنو</span></button>
         </div>
-        <div class="progress-track"><div id="scanProgressFill" class="progress-fill"></div></div>
       </div>
 
-      <div id="syncControlRow" class="panel-row hidden">
-        <label class="sync-label">
-          <span id="lblSyncOffset">ہائی لائٹ ٹائمنگ:</span>
-          <input type="range" id="syncLeadSlider" min="-400" max="600" step="25" value="150" />
-          <strong id="syncLeadVal">+150ms</strong>
-        </label>
-      </div>
+      <!-- Part B: Upload Your Own Audio + 0ms Lookahead Error Scan -->
+      <div class="subpanel">
+        <strong class="subpanel-title">📂 <span id="lblUploadSection">اپنی آڈیو فائل چیک کرو</span></strong>
+        <div class="panel-row">
+          <label class="file-btn">
+            📂 <span id="lblPickAudio">آڈیو فائل چُنو (MP3 / WAV / M4A)</span>
+            <input type="file" id="localAudioInput" accept="audio/*" hidden />
+          </label>
+          <span id="localAudioName" class="muted"></span>
+        </div>
 
-      <div class="panel-row">
-        <small id="lblCdnReciter" class="muted">آیت سُنوا ماٹے قاری:</small>
-        <select id="reciterSelect">
-          <option value="ar.alafasy">Mishary Alafasy</option>
-          <option value="ar.husary">Mahmoud Al-Husary</option>
-          <option value="ar.minshawi">Mohamed Al-Minshawi</option>
-          <option value="ar.abdulbasitmurattal">Abdul Basit</option>
-        </select>
+        <div id="audioModeRow" class="panel-row hidden">
+          <label class="pill-toggle">
+            <input type="checkbox" id="audioMatchSurahToggle" checked />
+            <span id="lblAudioMatchSurah">کھُلی سورت سی ملاوی غلطیاں پکڑو (2× بہتر)</span>
+          </label>
+        </div>
+
+        <audio id="localAudioEl" controls class="full-audio hidden"></audio>
+
+        <div id="localAudioControls" class="panel-row hidden">
+          <button id="scanPlayAudioBtn" class="mini-btn accent">⚡ <span id="lblScanPlay">فوری فالو + غلطی چیک</span></button>
+          <button id="stopScanBtn" class="mini-btn danger hidden">⏹ <span id="lblStopScan">بند کرو</span></button>
+          <button id="skipBackBtn" class="mini-btn">-5s</button>
+          <button id="skipFwdBtn" class="mini-btn">+5s</button>
+          <button id="speedBtn" class="mini-btn">1.0x</button>
+          <button id="loopABtn" class="mini-btn">A</button>
+          <button id="loopBBtn" class="mini-btn">B</button>
+          <button id="loopClearBtn" class="mini-btn">✕ Loop</button>
+        </div>
+
+        <div id="scanProgressWrap" class="scan-progress hidden">
+          <div class="status-row">
+            <span id="scanProgressText" class="muted"></span>
+            <strong id="scanMistakeCount"></strong>
+          </div>
+          <div class="progress-track"><div id="scanProgressFill" class="progress-fill"></div></div>
+        </div>
+
+        <div id="syncControlRow" class="panel-row hidden">
+          <label class="sync-label">
+            <span id="lblSyncOffset">ہائی لائٹ ٹائمنگ:</span>
+            <input type="range" id="syncLeadSlider" min="-400" max="600" step="25" value="150" />
+            <strong id="syncLeadVal">+150ms</strong>
+          </label>
+        </div>
       </div>
     </section>
 
@@ -160,7 +177,7 @@
       <div class="loading-box" id="loadingMushaf">Loading...</div>
     </main>
 
-    <!-- Whole-Word Tajweed, Waqf & AI Coaching Drawer -->
+    <!-- Whole-Word Tajweed, Waqf & Mistake Coaching Drawer -->
     <aside id="coachDrawer" class="coach-drawer hidden" role="dialog" aria-live="polite">
       <div class="coach-head">
         <strong id="coachTitle"></strong>
@@ -169,14 +186,39 @@
       <div id="coachWordPreview" class="coach-word-preview hidden" dir="rtl" lang="ar"></div>
       <div id="coachItems" class="coach-items"></div>
       <div class="coach-actions">
-        <button id="coachJumpAudioBtn" class="mini-btn hidden">▶ <span id="lblHearInAudio">اپنی آڈیو ما سُنو</span></button>
-        <button id="coachPracticeAyahBtn" class="mini-btn">🎯 <span id="lblPracticeAyah">آ آیت نی مشق</span></button>
-        <button id="coachListenBtn" class="mini-btn accent">🔊 <span id="lblListenAyah">قاری سُنو</span></button>
-        <button id="coachDismissBtn" class="mini-btn">✓</button>
+        <button id="coachHearMyselfBtn" class="mini-btn hidden">🎤 <span id="lblHearMyself">اپنی آواز سُنو</span></button>
+        <button id="coachJumpAudioBtn" class="mini-btn hidden">▶ <span id="lblHearInAudio">فائل ما سُنو</span></button>
+        <button id="coachListenBtn" class="mini-btn accent">🔊 <span id="lblListenQari">قاری سُنو</span></button>
+        <button id="coachListenSlowBtn" class="mini-btn">🐢 <span id="lblListenSlow">0.8×</span></button>
+        <button id="coachFixMistakeBtn" class="mini-btn accent">🎯 <span id="lblFixMistake">درست کرو</span></button>
       </div>
     </aside>
 
-    <!-- Review, Session Corrections & Session Summary Drawer -->
+    <!-- Fix & Master Guided Correction Studio Modal -->
+    <div id="drillModal" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+      <div class="modal-sheet">
+        <div class="coach-head">
+          <strong id="drillModalTitle">Fix & Master Drill</strong>
+          <button id="drillCloseBtn" class="icon-btn">✕</button>
+        </div>
+        <div id="drillAyahPreview" class="drill-ayah-box" dir="rtl" lang="ar"></div>
+        <div id="drillMistakeCards" class="coach-items"></div>
+        <p id="drillStep1Text" class="drill-step"></p>
+        <div class="panel-row">
+          <button id="drillHearMeBtn" class="mini-btn hidden">🎤 <span id="lblDrillMe">Hear Myself</span></button>
+          <button id="drillHearQariBtn" class="mini-btn accent">🔊 <span id="lblDrillQari">Hear Qari</span></button>
+          <button id="drillHearSlowBtn" class="mini-btn">🐢 <span id="lblDrillSlow">Slow 0.8×</span></button>
+        </div>
+        <p id="drillStep2Text" class="drill-step"></p>
+        <div class="panel-row">
+          <button id="drillStartReciteBtn" class="recite-btn" style="width:100%;justify-content:center;">
+            🎙 <span id="lblDrillStartCheck">Recite & Verify This Ayah</span>
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Review, Weakness Analytics & Session Summary Drawer -->
     <aside id="listDrawer" class="coach-drawer hidden" role="dialog" aria-live="polite">
       <div class="coach-head">
         <strong id="listDrawerTitle"></strong>
@@ -217,6 +259,28 @@
       </div>
     </div>
 
+    <!-- Hovering Floating Audio Player Dock (Always Accessible While Scrolling Long Surahs) -->
+    <div id="floatingPlayer" class="floating-player hidden" role="region" aria-label="Recitation Playback Controls">
+      <div class="fp-top">
+        <div class="fp-meta">
+          <span id="fpBadge" class="fp-badge">QARI</span>
+          <strong id="fpTitle" class="fp-title"></strong>
+        </div>
+        <div class="fp-top-btns">
+          <select id="fpReciterSelect" class="fp-select" aria-label="Quick Qari"></select>
+          <button id="fpCloseBtn" class="icon-btn" title="Close player">✕</button>
+        </div>
+      </div>
+      <div class="fp-controls">
+        <button id="fpPrevBtn" class="mini-btn" title="Previous / -5s">⏮</button>
+        <button id="fpPlayPauseBtn" class="mini-btn accent">▶</button>
+        <button id="fpNextBtn" class="mini-btn" title="Next / +5s">⏭</button>
+        <button id="fpSpeedBtn" class="mini-btn">1.0x</button>
+        <button id="fpRepeatBtn" class="mini-btn">🔁 1×</button>
+        <button id="fpOpenAudioTabBtn" class="mini-btn">⚙</button>
+      </div>
+    </div>
+
     <!-- Sticky Bottom Recite Bar with Live Mic Level Meter -->
     <footer class="mic-bar">
       <div class="mic-info">
@@ -228,6 +292,7 @@
         </div>
         <div class="mic-badges">
           <button id="mistakeCounterBtn" class="corrections-pill hidden"></button>
+          <button id="hearLastTakeBtn" class="take-pill hidden">🎤</button>
           <span id="suspectedChip" class="suspected-pill hidden"></span>
         </div>
       </div>
@@ -239,6 +304,7 @@
   </div>
 
   <audio id="cdnAudioEl" preload="none"></audio>
+  <audio id="myTakeAudioEl" preload="none"></audio>
 
   <script type="module" src="/src/main.ts"></script>
 </body>

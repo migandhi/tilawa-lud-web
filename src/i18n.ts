@@ -14,6 +14,11 @@ export interface Strings {
   pronMode: string;
   hifzMode: string;
   chimeLabel: string;
+  prePrimeLabel: string;
+  qariSectionTitle: string;
+  uploadSectionTitle: string;
+  playSurahBtn: string;
+  repeatLabel: string;
   pickAudio: string;
   audioMatchSurah: string;
   scanPlay: string;
@@ -21,13 +26,18 @@ export interface Strings {
   syncOffset: string;
   cdnReciter: string;
   legendTitle: string;
-  listenAyah: string;
+  listenQari: string;
+  listenSlowQari: string;
+  hearMyself: string;
   hearInAudio: string;
-  practiceAyah: string;
+  fixMistake: string;
   startRecite: string;
   stopRecite: string;
   starting: string;
   stopping: string;
+  primingStatus: string;
+  speakNowLocked: string;
+  auditingOpening: string;
   downloading: string;
   loadingCached: string;
   ready: string;
@@ -44,8 +54,10 @@ export interface Strings {
   correctionsTitle: string;
   summaryTitle: string;
   summaryPerfect: string;
+  masteredBanner: string;
   reviewLabel: string;
   reviewTitle: string;
+  weaknessTitle: string;
   clearAll: string;
   markDone: string;
   goTo: string;
@@ -63,15 +75,19 @@ export interface Strings {
   resetEngine: string;
   clearCache: string;
   engineResetDone: string;
+  drillStudioTitle: string;
+  drillStep1: string;
+  drillStep2: string;
+  drillStartCheck: string;
 }
 
 export const I18N: Record<Lang, Strings> = {
   "lud-ar": {
     dir: "rtl",
     brand: "تلاوتِ قرآن",
-    tabSurah: "سورت مشق (بہترین چیک)",
+    tabSurah: "سورت مشق (مضبوط)",
     tabFree: "آزاد تلاوت",
-    tabAudio: "میری آڈیو چیک",
+    tabAudio: "قاری / میری آڈیو",
     fromAyah: "آیت:",
     sensSensitive: "زیادہ حساس (سیکھوا ماٹے)",
     sensBalanced: "متوازن چیک",
@@ -80,24 +96,34 @@ export const I18N: Record<Lang, Strings> = {
     pronMode: "تجوید و مخارج AI",
     hifzMode: "حفظ موڈ",
     chimeLabel: "غلطی الرٹ",
-    pickAudio: "اپنی آڈیو فائل چُنو (MP3 / WAV / M4A)",
+    prePrimeLabel: "پہلی آیت فوری لاک",
+    qariSectionTitle: "قاری نی تلاوت سُنو (حصری / منشاوی وغیرہ)",
+    uploadSectionTitle: "اپنی آڈیو فائل چیک کرو",
+    playSurahBtn: "سورت / آیات سُنو",
+    repeatLabel: "تکرار:",
+    pickAudio: "آڈیو فائل چُنو (MP3 / WAV / M4A)",
     audioMatchSurah: "کھُلی سورت سی ملاوی غلطیاں پکڑو (2× بہتر)",
     scanPlay: "فوری فالو + غلطی چیک",
     stopScan: "بند کرو",
     syncOffset: "ہائی لائٹ ٹائمنگ:",
-    cdnReciter: "آیت سُنوا ماٹے قاری:",
+    cdnReciter: "قاری چُنو:",
     legendTitle: "تجوید و وقف نا رنگ سمجھوا ماٹے کلک کرو",
-    listenAyah: "قاری سُنو",
-    hearInAudio: "اپنی آڈیو ما سُنو",
-    practiceAyah: "آ آیت نی مشق",
+    listenQari: "قاری سُنو",
+    listenSlowQari: "آہستہ (0.8×)",
+    hearMyself: "اپنی آواز سُنو",
+    hearInAudio: "فائل ما سُنو",
+    fixMistake: "درست کرو (مشق)",
     startRecite: "تلاوت شروع کرو",
     stopRecite: "تلاوت بند کرو",
     starting: "تیار تھئی رہو چھے...",
-    stopping: "بند تھئی رہو چھے...",
+    stopping: "جانچ پُوری تھئی رہی چھے...",
+    primingStatus: "پہلی آیت ماٹے فوری لاک تیار تھئی رہو چھے...",
+    speakNowLocked: "🟢 تیار چھے! پہلی آیت سی صاف پڑھو",
+    auditingOpening: "شروعاتی آیت نی اضافی جانچ تھئی رہی چھے...",
     downloading: "آف لائن AI ماڈل پہلی وار ڈاؤنلوڈ تھئی رہو چھے (~42 MB)...",
     loadingCached: "فون ما محفوظ AI ماڈل لوڈ تھئی رہو چھے...",
     ready: "تیار چھے — آیت پڑھوانو شروع کرو",
-    acquiring: "سُنی رہو چھے... آیت لبھی رہی چھے",
+    acquiring: "سُنی رہو چھے... پہلا لفظ لاک تھئی رہو چھے",
     locked: "تلاوت لائیو فالو تھئی رہی چھے",
     ambiguous: "آگے پڑھو...",
     lost: "آواز کم چھے، مائیک نی نزدیک صاف پڑھو",
@@ -110,14 +136,16 @@ export const I18N: Record<Lang, Strings> = {
     correctionsTitle: "تلاوت نی تصحیح انے رپورٹ",
     summaryTitle: "تلاوت نو خلاصہ",
     summaryPerfect: "ماشاء اللہ! کوئی واضح غلطی ناتھی ملی۔",
+    masteredBanner: "ماشاء اللہ! آ آیت درست پڑھی گئی — مراجعہ سی ہٹاوی دیو۔",
     reviewLabel: "مراجعہ",
-    reviewTitle: "مراجعہ ماٹے محفوظ آیات",
+    reviewTitle: "مراجعہ ماٹے محفوظ آیات انے کمزوریاں",
+    weaknessTitle: "توماری خاص توجہ نا شعبہ:",
     clearAll: "سب صاف کرو",
     markDone: "پُورو تھیو ✓",
     goTo: "کھولو",
     jumpAudio: "▶ سُنو",
     emptyList: "کوئی آیت باقی ناتھی۔",
-    wordDetails: "لفظ نا احکام، تجوید و وقف",
+    wordDetails: "لفظ نا احکام، تجوید و اصلاح",
     noSpecialRule: "آ لفظ پر کوئی خاص تجوید رنگ ناتھی — قاری سُنوا ماٹے نیچے بٹن دباو۔",
     loadingSurah: "سورت لوڈ تھئی رہی چھے...",
     decodingAudio: "آڈیو فائل کھولی رہی چھے...",
@@ -128,14 +156,18 @@ export const I18N: Record<Lang, Strings> = {
     diagTitle: "انجن اسٹیٹس انے ری سیٹ",
     resetEngine: "AI انجن ری سیٹ کرو",
     clearCache: "محفوظ ماڈل صاف کرو",
-    engineResetDone: "AI انجن تازہ تھئی گیو چھے — ہاوے تلاوت شروع کرو۔"
+    engineResetDone: "AI انجن تازہ تھئی گیو چھے — ہاوے تلاوت شروع کرو۔",
+    drillStudioTitle: "غلطی درست کروا نی مشق (سُنو ← پڑھو ← چیک)",
+    drillStep1: "1️⃣ پہلے اپنی آواز انے قاری (حصری / منشاوی) نی آواز نو فرق سُنو:",
+    drillStep2: "2️⃣ ہاوے صرف آ آیت فیر سی پڑھو جب تک 0 غلطی نہ آوے:",
+    drillStartCheck: "آ آیت چیک کرو"
   },
   "lud-gu": {
     dir: "ltr",
     brand: "તિલાવતે કુર્આન",
     tabSurah: "સૂરત પ્રેક્ટિસ (સચોટ)",
     tabFree: "આઝાદ તિલાવત",
-    tabAudio: "મારી ઓડિયો ચેક",
+    tabAudio: "કારી / મારી ઓડિયો",
     fromAyah: "આયત:",
     sensSensitive: "વધુ સચોટ (શીખવા માટે)",
     sensBalanced: "સંતુલિત ચેક",
@@ -144,24 +176,34 @@ export const I18N: Record<Lang, Strings> = {
     pronMode: "તજવીદ અને મખારિજ AI",
     hifzMode: "હિફ્ઝ મોડ",
     chimeLabel: "ભૂલ એલર્ટ",
-    pickAudio: "તમારી ઓડિયો ફાઇલ પસંદ કરો (MP3 / WAV)",
+    prePrimeLabel: "પહેલી આયત ઝડપી લોક",
+    qariSectionTitle: "કારીની તિલાવત સાંભળો (હુસરી / મિન્શાવી વગેરે)",
+    uploadSectionTitle: "તમારી ઓડિયો ફાઇલ ચેક કરો",
+    playSurahBtn: "સૂરત / આયતો સાંભળો",
+    repeatLabel: "રિપીટ:",
+    pickAudio: "ઓડિયો ફાઇલ પસંદ કરો (MP3 / WAV)",
     audioMatchSurah: "ખુલ્લી સૂરત સાથે મેળવી ભૂલો પકડો (2× બહેતર)",
     scanPlay: "ઝડપી ફોલો + ભૂલ ચેક",
     stopScan: "બંધ કરો",
     syncOffset: "હાઇલાઇટ ટાઇમિંગ:",
-    cdnReciter: "આયત સાંભળવા માટે કારી:",
+    cdnReciter: "કારી પસંદ કરો:",
     legendTitle: "તજવીદ અને વક્ફના રંગ સમજવા ક્લિક કરો",
-    listenAyah: "કારી સાંભળો",
-    hearInAudio: "મારી ઓડિયોમાં સાંભળો",
-    practiceAyah: "આ આયતની પ્રેક્ટિસ",
+    listenQari: "કારી સાંભળો",
+    listenSlowQari: "ધીમે (0.8×)",
+    hearMyself: "મારો અવાજ સાંભળો",
+    hearInAudio: "ફાઇલમાં સાંભળો",
+    fixMistake: "સુધારો (પ્રેક્ટિસ)",
     startRecite: "તિલાવત શરૂ કરો",
     stopRecite: "તિલાવત બંધ કરો",
-    starting: "શરૂ થઈ રહ્યું છે...",
-    stopping: "બંધ થઈ રહ્યું છે...",
+    starting: "તૈયાર થઈ રહ્યું છે...",
+    stopping: "તપાસ પૂરી થઈ રહી છે...",
+    primingStatus: "પહેલી આયત માટે ઝડપી લોક તૈયાર થઈ રહ્યું છે...",
+    speakNowLocked: "🟢 તૈયાર છે! પહેલી આયતથી સ્પષ્ટ વાંચો",
+    auditingOpening: "શરૂઆતની આયતની વધારાની તપાસ થઈ રહી છે...",
     downloading: "ઓફલાઇન AI મોડલ પહેલી વાર ડાઉનલોડ થઈ રહ્યું છે (~42 MB)...",
     loadingCached: "ફોનમાં સેવ થયેલ AI મોડલ લોડ થઈ રહ્યું છે...",
     ready: "તૈયાર છે — આયત વાંચવાનું શરૂ કરો",
-    acquiring: "સાંભળી રહ્યું છે... આયત શોધી રહ્યું છે",
+    acquiring: "સાંભળી રહ્યું છે... પહેલો શબ્દ લોક થઈ રહ્યો છે",
     locked: "તિલાવત લાઇવ ફોલો થઈ રહી છે",
     ambiguous: "આગળ વાંચો...",
     lost: "અવાજ ધીમો છે, માઇક પાસે સ્પષ્ટ વાંચો",
@@ -174,14 +216,16 @@ export const I18N: Record<Lang, Strings> = {
     correctionsTitle: "તિલાવતના સુધારા અને રિપોર્ટ",
     summaryTitle: "તિલાવતનો સારાંશ",
     summaryPerfect: "માશાઅલ્લાહ! કોઈ મોટી ભૂલ મળી નથી.",
+    masteredBanner: "માશાઅલ્લાહ! આ આયત સાચી વંચાઈ — પુનરાવર્તનમાંથી પૂરી થઈ!",
     reviewLabel: "પુનરાવર્તન",
     reviewTitle: "પુનરાવર્તન માટે સાચવેલી આયતો",
+    weaknessTitle: "તમારા મુખ્ય ધ્યાનના વિષયો:",
     clearAll: "બધું સાફ કરો",
     markDone: "થઈ ગયું ✓",
     goTo: "ખોલો",
     jumpAudio: "▶ સાંભળો",
     emptyList: "કોઈ આયત બાકી નથી.",
-    wordDetails: "શબ્દના અહકામ, તજવીદ અને વક્ફ",
+    wordDetails: "શબ્દના અહકામ, તજવીદ અને સુધારો",
     noSpecialRule: "આ શબ્દ પર કોઈ ખાસ તજવીદ રંગ નથી — કારી સાંભળવા નીચેનું બટન દબાવો.",
     loadingSurah: "સૂરત લોડ થઈ રહી છે...",
     decodingAudio: "ઓડિયો ફાઇલ ખુલી રહી છે...",
@@ -192,14 +236,18 @@ export const I18N: Record<Lang, Strings> = {
     diagTitle: "એન્જિન સ્ટેટસ અને રીસેટ",
     resetEngine: "AI એન્જિન રીસેટ કરો",
     clearCache: "સેવ મોડલ સાફ કરો",
-    engineResetDone: "AI એન્જિન રીસેટ થઈ ગયું — હવે તિલાવત શરૂ કરો."
+    engineResetDone: "AI એન્જિન રીસેટ થઈ ગયું — હવે તિલાવત શરૂ કરો.",
+    drillStudioTitle: "ભૂલ સુધારવાની પ્રેક્ટિસ (સાંભળો → વાંચો → ચેક)",
+    drillStep1: "1️⃣ પહેલાં તમારો અવાજ અને કારી (હુસરી / મિન્શાવી) વચ્ચેનો ફર્ક સાંભળો:",
+    drillStep2: "2️⃣ હવે ફક્ત આ આયત ફરી વાંચો જ્યાં સુધી 0 ભૂલ ન આવે:",
+    drillStartCheck: "આ આયત ચેક કરો"
   },
   en: {
     dir: "ltr",
     brand: "Tilawa Quran",
     tabSurah: "Practice Surah (Best)",
     tabFree: "Free Recitation",
-    tabAudio: "Check My Audio",
+    tabAudio: "Qari & My Audio",
     fromAyah: "Ayah:",
     sensSensitive: "Sensitive (Learner)",
     sensBalanced: "Balanced",
@@ -208,24 +256,34 @@ export const I18N: Record<Lang, Strings> = {
     pronMode: "Tajweed & Makharij AI",
     hifzMode: "Hifz Mode",
     chimeLabel: "Live Alert",
-    pickAudio: "Choose Your Audio File (MP3 / WAV / M4A)",
+    prePrimeLabel: "Instant First-Ayah Lock",
+    qariSectionTitle: "Listen to Qari (Husary, Minshawi & 10 Reciters)",
+    uploadSectionTitle: "Check & Follow Your Uploaded Audio",
+    playSurahBtn: "Play Surah / Range",
+    repeatLabel: "Repeat:",
+    pickAudio: "Choose Audio File (MP3 / WAV / M4A)",
     audioMatchSurah: "Check against open Surah (2× better error catch)",
     scanPlay: "Instant Follow + Check Errors",
     stopScan: "Stop",
     syncOffset: "Highlight Lead:",
-    cdnReciter: "Reciter for Ayah Playback:",
+    cdnReciter: "Select Qari:",
     legendTitle: "Tap for Tajweed & Waqf color guide",
-    listenAyah: "Listen to Qari",
-    hearInAudio: "Hear in My Audio",
-    practiceAyah: "Drill This Ayah",
+    listenQari: "Hear Qari",
+    listenSlowQari: "Slow (0.8×)",
+    hearMyself: "Hear Myself",
+    hearInAudio: "Hear in File",
+    fixMistake: "Fix & Master",
     startRecite: "Start Reciting",
     stopRecite: "Stop Reciting",
     starting: "Starting...",
-    stopping: "Stopping...",
+    stopping: "Finishing audit...",
+    primingStatus: "Pre-locking AI onto opening ayah...",
+    speakNowLocked: "🟢 Ready & Locked — Recite clearly now!",
+    auditingOpening: "Auditing opening words so nothing was missed...",
     downloading: "Downloading offline AI model once (~42 MB)...",
     loadingCached: "Loading cached AI model from device...",
     ready: "Ready — begin reciting",
-    acquiring: "Listening... locking onto your ayah",
+    acquiring: "Listening... locking onto opening words",
     locked: "Following live",
     ambiguous: "Keep reciting...",
     lost: "Audio too quiet — speak clearly near mic",
@@ -235,18 +293,20 @@ export const I18N: Record<Lang, Strings> = {
     retryReset: "Reset Engine",
     correctionsLabel: "Mistakes:",
     suspectedLabel: "Checking...",
-    correctionsTitle: "Mistakes & Session Report",
+    correctionsTitle: "Mistakes & Improvement Report",
     summaryTitle: "Session Summary",
-    summaryPerfect: "MashaAllah! No confirmed mistakes detected.",
+    summaryPerfect: "MashaAllah! No mistakes detected.",
+    masteredBanner: "MashaAllah! Ayah recited cleanly — marked Mastered & cleared from Review!",
     reviewLabel: "Review",
-    reviewTitle: "Saved Ayahs to Review",
+    reviewTitle: "Saved Ayahs & Focus Areas",
+    weaknessTitle: "Your Top Areas to Improve:",
     clearAll: "Clear All",
     markDone: "Done ✓",
     goTo: "Open",
     jumpAudio: "▶ Hear",
     emptyList: "No saved ayahs left.",
-    wordDetails: "Word Ahkam, Tajweed & Waqf",
-    noSpecialRule: "No special Tajweed color on this word — tap Listen below to hear the Qari.",
+    wordDetails: "Word Ahkam, Tajweed & Correction",
+    noSpecialRule: "No special Tajweed color on this word — tap Hear Qari below.",
     loadingSurah: "Loading Surah...",
     decodingAudio: "Decoding your audio file...",
     scanningAudio: "High-speed AI scan & instant sync active...",
@@ -256,6 +316,10 @@ export const I18N: Record<Lang, Strings> = {
     diagTitle: "Engine Diagnostics & Recovery",
     resetEngine: "Reset AI Engine",
     clearCache: "Clear Cached Models",
-    engineResetDone: "AI Engine reset cleanly — ready to recite."
+    engineResetDone: "AI Engine reset cleanly — ready to recite.",
+    drillStudioTitle: "Fix & Master Drill (Compare → Repeat → Verify)",
+    drillStep1: "1️⃣ Compare your own voice side-by-side with the Qari (normal or 0.8× slow):",
+    drillStep2: "2️⃣ Now recite this single ayah cleanly until you score 0 mistakes:",
+    drillStartCheck: "Recite & Verify This Ayah"
   }
 };

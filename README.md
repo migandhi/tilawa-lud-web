@@ -1,7 +1,7 @@
-# Tilawa Lisan-ud-Dawat Web (v2.2)
+# Tilawa Lisan-ud-Dawat Web (v3.0)
 
-Offline-capable, on-device Quran recitation, memorization, and comprehensive Tajweed/Makharij learning app in Lisan-ud-Dawat, Gujarati, and English.
+Offline-capable, on-device Quran recitation, Tajweed, Makharij, and active mistake-correction web app in Lisan-ud-Dawat, Gujarati, and English.
 
-- **Calibrated High-Recall Detection (v2.2):** Surfaces high-confidence Tilawa v6 `uncertain` checks (0.55+ in Learner mode, 0.72+ in Balanced), supports multiple mistakes per word without overwriting, uses 900ms live confirmation so even the last word of a Surah alerts immediately, and maps all 24 Tilawa v6 error classes with Expected vs. Heard phoneme feedback.
-- **0ms Instant Sync & Full Mistake Check for Uploaded Audio:** High-speed 16 kHz lookahead scanner with timestamped mistake jump buttons.
-- **Complete Ahkam, Makharij & Principles:** 21 high-contrast visual Tajweed/Waqf rules + interactive 4-tab Makharij/Sifat/Ahkam/Principles guide.
+- **Instant First-Ayah Lock & Opening Audit:** Pre-primes Tilawa v6 silently with Basmala (for Ayah 1) or Ayah N-1 (for Ayah > 1) before you start speaking, plus runs an automatic retroactive opening audit on Stop if live lock missed opening words.
+- **10 Qaris (Husary & Minshawi Default) + Hovering Player Dock:** Continuous Surah/Range playback with Husary (Murattal & Mujawwad), Minshawi (Murattal & Mujawwad), Alafasy, Abdul Basit, Hudhaify, Maher Al-Muaiqly, and Muhammad Ayyoub — plus uploaded audio scanning with a floating player bar that stays visible while scrolling long Surahs.
+- **Fix & Master Mistake Correction Studio:** Records your live voice locally so you can compare **Hear Myself** vs **Hear Qari (1.0× or 0.8× slow)**, drill single ayahs until scoring 0 mistakes (auto-mastery), and track your personal weakness profile across Makharij, Harakat, Madd, Hifz, and Tajweed.
