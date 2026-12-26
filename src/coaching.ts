@@ -230,6 +230,16 @@ const EXACT_CLASS_MAP: Record<string, RuleDef> = {
       en: "Let breath spread from the middle tongue for ش; keep س sharp at the tongue tip."
     }
   },
+  dropped_letter: {
+    isHifz: true,
+    title: { "lud-ar": "حرف چُھوٹی گیو (ناقص ادائیگی)", "lud-gu": "અક્ષર છૂટી ગયો", en: "Dropped Letter / Opening Hamza" },
+    badge: { "lud-ar": "حرف چُھوٹو", "lud-gu": "અક્ષર છૂટ્યો", en: "Missing Letter" },
+    tip: {
+      "lud-ar": "آ لفظ نو کوئی حرف (جیم شروع نو أَ «اَلم» ما، یا بیچ نو ع / ء) چُھوٹی گیو چھے — شروع سی ہر حرف صاف ادا کرو۔",
+      "lud-gu": "આ શબ્દનો કોઈ અક્ષર (જેમ શરૂઆતનો 'أَ' અલમમાં, કે વચ્ચેનો ع / ء) છૂટી ગયો છે — દરેક અક્ષર સ્પષ્ટ બોલો.",
+      en: "A letter in this word (such as opening أَ in أَلَمْ or medial ع / ء) was dropped — articulate the missing letter crisply from the start."
+    }
+  },
   consonant_other: {
     title: { "lud-ar": "حرف چُھوٹی گیو یا بدلائی گیو (مخرج)", "lud-gu": "અક્ષર છૂટી ગયો કે બદલાઈ ગયો (મખરજ)", en: "Letter Dropped or Swapped (Makhraj)" },
     badge: { "lud-ar": "حرف / مخرج", "lud-gu": "અક્ષર / મખરજ", en: "Consonant / Letter" },

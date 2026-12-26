@@ -4,6 +4,13 @@ import { I18N, type Lang } from "./i18n";
 import { RECITERS, DEFAULT_RECITER_ID, getReciter, getAyahAudioUrl } from "./reciters";
 import { TAJWEED_RULES, buildTajweedWords, FALLBACK_FATIHAH, type WordEntry } from "./tajweed";
 import { explainMistake } from "./coaching";
+import { formatTilawaPhonemes } from "./phonemes";
+import {
+  StrictPassageAuditor,
+  loadOfficialReference,
+  buildPassageRefWords,
+  extractHeardPhonemes
+} from "./strict-auditor";
 import { GUIDE_TABS, renderGuideTab, type GuideTabId } from "./guide";
 import {
   getWeakAyahs,
@@ -55,7 +62,7 @@ interface RecordedMistake {
   confidence: number;
   event: any;
   timeMs?: number;
-  source: "mic" | "audio" | "audit";
+  source: "mic" | "audio" | "strict";
 }
 
 type AppMode = "surah" | "free" | "audio";
@@ -91,6 +98,7 @@ const state = {
   ayahs: [] as AyahData[],
   surahCache: new Map<number, AyahData[]>(),
   primePcmCache: new Map<number, Float32Array>(),
+  officialRef: { raw: null as any, index: null as any, source: "pending" },
   loadingSurah: null as number | null,
   pendingWord: null as WordCoord | null,
   tilawa: null as any,
@@ -99,6 +107,7 @@ const state = {
   session: null as any,
   unsubscribe: null as (() => void) | null,
   mic: null as any,
+  strictAuditor: null as StrictPassageAuditor | null,
   wakeLock: null as any,
   listening: false,
   isPriming: false,
@@ -111,6 +120,7 @@ const state = {
   busy: false,
   sessionEpoch: 0,
   wordsTrackedCount: 0,
+  lastEvidenceCount: 0,
   mistakesByKey: new Map<string, RecordedMistake[]>(),
   suspectedById: new Map<string, string>(),
   wordRulesByKey: new Map<string, { html: string; plain: string; rules: string[]; globalAyah: number }>(),
@@ -123,7 +133,6 @@ const state = {
   recordedMicSamples: 0,
   audioTapSource: "none",
   lastTakeUrl: null as string | null,
-  lastTakePcm: null as Float32Array | null,
   localFile: null as File | null,
   audioTimeline: [] as TimelinePoint[],
   audioScanDurationMs: 0,
@@ -168,6 +177,7 @@ const micMeterBar = $<HTMLElement>("micMeterBar");
 const mistakeCounterBtn = $<HTMLButtonElement>("mistakeCounterBtn");
 const hearLastTakeBtn = $<HTMLButtonElement>("hearLastTakeBtn");
 const suspectedChip = $<HTMLElement>("suspectedChip");
+const liveHeardChip = $<HTMLElement>("liveHeardChip");
 const statusBar = $<HTMLElement>("statusBar");
 const statusText = $<HTMLElement>("statusText");
 const statusRetryBtn = $<HTMLButtonElement>("statusRetryBtn");
@@ -202,6 +212,7 @@ const floatingPlayer = $<HTMLElement>("floatingPlayer");
 
 let localObjectUrl: string | null = null;
 let audioSyncRaf = 0;
+let liveEvidenceTimer = 0;
 let toastTimer = 0;
 let lastToastKey = "";
 let myTakeClipStopTimer = 0;
@@ -211,7 +222,7 @@ let micAnalyserRaf = 0;
 function logEvent(msg: string) {
   const ts = new Date().toTimeString().slice(0, 8);
   state.logs.unshift(`[${ts}] ${msg}`);
-  if (state.logs.length > 80) state.logs.length = 80;
+  if (state.logs.length > 90) state.logs.length = 90;
   if (!diagModal.classList.contains("hidden")) renderDiagnostics();
 }
 
@@ -239,14 +250,14 @@ function totalMistakeCount(): number {
 
 function levelTag(rec: RecordedMistake): string {
   const pct = rec.confidence > 0 ? ` ${Math.round(rec.confidence * 100)}%` : "";
-  const auditPrefix = rec.source === "audit" ? "🔍 " : "";
+  const prefix = rec.source === "strict" ? "⚡ " : "";
   if (rec.level === "confirmed") {
-    return auditPrefix + (state.lang === "lud-ar" ? `پکّی${pct}` : state.lang === "lud-gu" ? `પાક્કું${pct}` : `Confirmed${pct}`);
+    return prefix + (state.lang === "lud-ar" ? `پکّی${pct}` : state.lang === "lud-gu" ? `પાક્કું${pct}` : `Confirmed${pct}`);
   }
   if (rec.level === "resolved") {
     return state.lang === "lud-ar" ? "خود درست کیو" : state.lang === "lud-gu" ? "જાતે સુધાર્યું" : "Self-Corrected";
   }
-  return auditPrefix + (state.lang === "lud-ar" ? `ممکنہ${pct}` : state.lang === "lud-gu" ? `શક્ય${pct}` : `Check${pct}`);
+  return prefix + (state.lang === "lud-ar" ? `چیک${pct}` : state.lang === "lud-gu" ? `તપાસો${pct}` : `Check${pct}`);
 }
 
 function surahLabel(num: number): string {
@@ -449,7 +460,7 @@ function updateReviewBtn() {
 }
 
 // =========================================================================
-// HOVERING FLOATING PLAYBACK DOCK (QARI SURAH PLAYER + UPLOADED AUDIO)
+// HOVERING FLOATING PLAYBACK DOCK
 // =========================================================================
 
 function updateFloatingPlayerUI() {
@@ -550,7 +561,7 @@ function playMyVoiceClip(centerTimeMs?: number) {
   if (typeof centerTimeMs === "number") {
     myTakeClipStopTimer = window.setTimeout(() => {
       try { myTakeAudioEl.pause(); } catch {}
-    }, 4200);
+    }, 4500);
   }
 }
 
@@ -903,7 +914,7 @@ function openWordCoachDrawer(key: string) {
   state.activeCoachGlobalAyah = info?.globalAyah ?? 1;
   $("coachTitle").textContent = t().wordDetails;
 
-  const hasMicAudio = Boolean(state.lastTakeUrl && recs.some((r) => r.source === "mic" || r.source === "audit"));
+  const hasMicAudio = Boolean(state.lastTakeUrl && recs.some((r) => r.source === "mic" || r.source === "strict"));
   const hasFileAudio = Boolean(localAudioEl.src && recs.some((r) => r.source === "audio" && typeof r.timeMs === "number"));
   $("coachHearMyselfBtn").classList.toggle("hidden", !hasMicAudio);
   $("coachJumpAudioBtn").classList.toggle("hidden", !hasFileAudio);
@@ -1076,7 +1087,7 @@ function openCorrectionsDrawer(showSummary = false, masteredNotice = false) {
         const [s, a, w] = rec.key.split(":").map(Number);
         const wordTxt = wordInfo?.plain ? `${wordInfo.plain} • ` : "";
         const hearMeBtn =
-          (rec.source === "mic" || rec.source === "audit") && state.lastTakeUrl
+          (rec.source === "mic" || rec.source === "strict") && state.lastTakeUrl
             ? `<button class="mini-btn" data-my-ms="${rec.timeMs ?? 0}">🎤</button>`
             : "";
         const hearFileBtn =
@@ -1120,15 +1131,15 @@ function renderDiagnostics() {
   const sens = SENSITIVITY_MAP[state.sensitivity];
   $("diagSummary").innerHTML = `
     <div><strong>Engine:</strong> ${state.tilawa ? "Loaded" : "Idle"} | <strong>Mode:</strong> ${state.mode} | <strong>Sensitivity:</strong> ${state.sensitivity} (minConf=${sens.minConfidence}, check>=${sens.uncertainMinConf})</div>
-    <div><strong>Model:</strong> ${cap?.modelVersion || "-"} | <strong>Audio Tap:</strong> ${state.audioTapSource} | <strong>First Lock:</strong> ${state.firstLockedWord ? `${state.firstLockedWord.surah}:${state.firstLockedWord.ayah}:${state.firstLockedWord.word}` : "-"}</div>
-    <div><strong>Session Mistakes:</strong> ${totalMistakeCount()} | <strong>Tracked Words:</strong> ${state.wordsTrackedCount}</div>
+    <div><strong>Model:</strong> ${cap?.modelVersion || "-"} | <strong>Strict Ref:</strong> ${state.strictAuditor?.refSource || state.officialRef.source} | <strong>Evidence Tokens:</strong> ${state.lastEvidenceCount}</div>
+    <div><strong>Audio Tap:</strong> ${state.audioTapSource} | <strong>Mistakes:</strong> ${totalMistakeCount()} | <strong>Tracked Words:</strong> ${state.wordsTrackedCount}</div>
     <div style="margin-top:4px;"><strong>Supported AI Checks:</strong> ${supported}</div>
   `;
   $("diagLogs").textContent = state.logs.join("\n") || "No events logged yet.";
 }
 
 // =========================================================================
-// TILAWA ENGINE LIFECYCLE, SAFE SAME-SURAH PRIMING & CLEAN OPENING AUDIT
+// TILAWA ENGINE LIFECYCLE + REAL-TIME FORCED ALIGNMENT STRICT AUDITOR
 // =========================================================================
 
 async function isModelLikelyCached(): Promise<boolean> {
@@ -1162,16 +1173,20 @@ async function ensureTilawa() {
   state.tilawaLoadingPromise = (async () => {
     try {
       logEvent(cached ? "Loading cached Tilawa v6 model..." : "Downloading Tilawa v6 model...");
+      // CRITICAL: recordEvidence: true unlocks session.evidence() for real-time Word-1 forced alignment & strict mistake auditing!
       const instance = await createTilawa({
         telemetry: false,
+        recordEvidence: true,
         onProgress: (p: any) => {
           const pct = Math.max(5, Math.min(100, Math.round((p?.fraction || 0) * 100)));
           progressFill.style.width = `${pct}%`;
         }
       });
       state.tilawa = instance;
+      // Also load cached ref-v6-45.json for exact phoneme alignment
+      state.officialRef = await loadOfficialReference();
       hideStatus();
-      logEvent("Tilawa v6 engine ready");
+      logEvent(`Tilawa v6 ready (recordEvidence=true, ref=${state.officialRef.source})`);
       return instance;
     } catch (err: any) {
       state.tilawa = null;
@@ -1208,10 +1223,6 @@ async function fetchPrimePcm16k(globalAyah: number): Promise<Float32Array | null
   }
 }
 
-/**
- * ONLY primes with Ayah N-1 of the SAME Surah when starting mid-Surah (fromAyah > 1).
- * NEVER feeds Basmala (#1) for Ayah 1, because Surah 1:1 would hijack the tracker to Al-Fatihah!
- */
 async function prePrimeSameSurahOnly(session: any, surahNum: number, fromAyah: number): Promise<number> {
   if (fromAyah <= 1) return 0;
   const prevAyah = state.ayahs.find((a) => a.numberInSurah === fromAyah - 1);
@@ -1232,7 +1243,7 @@ async function prePrimeSameSurahOnly(session: any, surahNum: number, fromAyah: n
       const gap = new Float32Array(3200);
       await session.pushAudio(gap, 16000);
       pushedSamples += gap.length;
-      logEvent(`Pre-locked mid-surah using same-surah Ayah ${surahNum}:${fromAyah - 1}`);
+      logEvent(`Pre-locked mid-surah using Ayah ${surahNum}:${fromAyah - 1}`);
     }
   } catch (err: any) {
     logEvent(`Same-surah prime skipped: ${err?.message || err}`);
@@ -1243,89 +1254,18 @@ async function prePrimeSameSurahOnly(session: any, surahNum: number, fromAyah: n
 }
 
 /**
- * Clean Retroactive Opening Audit (Zero Basmala hijacking!):
- * If live tracking locked after Word 2 of fromAyah, replays the recorded opening cleanly
- * through a fresh Declared-Surah session so Ayah 1 mistakes are recovered.
+ * FIXED audio tap: session.onAudio receives (pcm16k: Float32Array, startMs: number) —
+ * samples are ALREADY 16 kHz mono! Copy directly with ZERO broken resampling!
  */
-async function auditSkippedOpeningWords(pcm16k: Float32Array, range: { surah: number; fromAyah: number; toAyah: number }) {
-  if (!state.tilawa || pcm16k.length < 16000 * 1.5) return;
-  showStatus(t().auditingOpening, false, false, false);
-  logEvent(`Running clean opening audit on Surah ${range.surah}:${range.fromAyah}...`);
-
-  const sens = SENSITIVITY_MAP[state.sensitivity];
-  let auditSession: any = null;
-  try {
-    const auditEndAyah = Math.min(range.toAyah, range.fromAyah + 1);
-    auditSession = state.tilawa.startMemorization(
-      { surah: range.surah, fromAyah: range.fromAyah, toAyah: auditEndAyah },
-      {
-        pronunciation: pronunciationToggle.checked,
-        confirm: { after: "next-word" },
-        minConfidence: Math.max(0.22, sens.minConfidence),
-        countSelfCorrections: true
-      }
-    );
-
-    const caught: any[] = [];
-    const unsub = auditSession.subscribe((e: any) => {
-      if (state.isPriming) return;
-      if (e.type === "checker") {
-        const loc = normalizeWordCoord(e.location);
-        if (!loc || loc.surah !== range.surah || loc.ayah !== range.fromAyah) return;
-        const conf = Number(e.confidence ?? 0);
-        if (e.state === "confirmed" || (e.state === "suspected" && e.due === true)) {
-          caught.push({ e, level: "confirmed" as const });
-        } else if (e.state === "uncertain" && conf >= sens.uncertainMinConf) {
-          caught.push({ e, level: "possible" as const });
-        }
-      }
-    });
-
-    const primeMs = await prePrimeSameSurahOnly(auditSession, range.surah, range.fromAyah);
-    const maxLen = Math.min(pcm16k.length, 16000 * 16);
-    const CHUNK = 4800;
-    for (let i = 0; i < maxLen; i += CHUNK) {
-      await auditSession.pushAudio(pcm16k.subarray(i, Math.min(i + CHUNK, maxLen)), 16000);
-    }
-    await auditSession.end();
-    const finals = typeof auditSession.mistakes === "function" ? auditSession.mistakes() : [];
-    for (const m of finals) {
-      const loc = normalizeWordCoord(m?.location);
-      if (loc && loc.surah === range.surah && loc.ayah === range.fromAyah) {
-        caught.push({ e: m, level: "confirmed" as const });
-      }
-    }
-    try { unsub?.(); } catch {}
-
-    let added = 0;
-    for (const item of caught) {
-      const evCopy = { ...item.e };
-      if (typeof evCopy.timeMs === "number") evCopy.timeMs = Math.max(0, evCopy.timeMs - primeMs);
-      const before = totalMistakeCount();
-      recordMistakeEvent(evCopy, "audit", item.level, false);
-      if (totalMistakeCount() > before) added += 1;
-    }
-    logEvent(`Opening audit done: +${added} opening mistakes recovered`);
-  } catch (err: any) {
-    logEvent(`Opening audit note: ${err?.message || err}`);
-  } finally {
-    state.isPriming = false;
-    try { auditSession?.dispose(); } catch {}
-    hideStatus();
-  }
-}
-
-/** Passively taps audio flowing into Tilawa's native session for Hear Myself + Mic Meter + Opening Audit */
 function attachPassiveAudioTap(session: any, epoch: number) {
   const maxRecordSamples = 16000 * 300;
-  const captureChunk = (samples: Float32Array, sampleRate: number) => {
-    if (!state.listening || state.isPriming || epoch !== state.sessionEpoch || !samples?.length) return;
-    // Live RMS meter
+  const capturePcm16k = (pcm16k: Float32Array) => {
+    if (!state.listening || state.isPriming || epoch !== state.sessionEpoch || !pcm16k?.length) return;
     let sum = 0;
-    const step = Math.max(1, Math.floor(samples.length / 64));
+    const step = Math.max(1, Math.floor(pcm16k.length / 64));
     let count = 0;
-    for (let i = 0; i < samples.length; i += step) {
-      sum += samples[i] * samples[i];
+    for (let i = 0; i < pcm16k.length; i += step) {
+      sum += pcm16k[i] * pcm16k[i];
       count++;
     }
     const rms = Math.sqrt(sum / Math.max(1, count));
@@ -1333,16 +1273,17 @@ function attachPassiveAudioTap(session: any, epoch: number) {
     micMeterBar.style.width = `${Math.max(4, Math.min(100, Math.round(rms * 420)))}%`;
 
     if (state.recordedMicSamples < maxRecordSamples) {
-      const pcm16 = resampleChunkTo16k(samples, sampleRate || 16000);
-      state.recordedMicChunks.push(pcm16);
-      state.recordedMicSamples += pcm16.length;
+      const copy = new Float32Array(pcm16k.length);
+      copy.set(pcm16k);
+      state.recordedMicChunks.push(copy);
+      state.recordedMicSamples += copy.length;
     }
   };
 
   try {
     if (typeof session.onAudio === "function") {
-      session.onAudio((samples: Float32Array, sr: number) => captureChunk(samples, sr));
-      state.audioTapSource = "session.onAudio";
+      session.onAudio((pcm16k: Float32Array, _startMs: number) => capturePcm16k(pcm16k));
+      state.audioTapSource = "session.onAudio(16k)";
       return;
     }
   } catch {}
@@ -1350,9 +1291,12 @@ function attachPassiveAudioTap(session: any, epoch: number) {
   try {
     if (typeof session.pushAudio === "function") {
       const origPush = session.pushAudio.bind(session);
-      session.pushAudio = (samples: Float32Array, sr: number) => {
-        try { captureChunk(samples, sr); } catch {}
-        return origPush(samples, sr);
+      session.pushAudio = (samples: Float32Array, sampleRate: number) => {
+        try {
+          const pcm16 = sampleRate && sampleRate !== 16000 ? resampleChunkTo16k(samples, sampleRate) : samples;
+          capturePcm16k(pcm16);
+        } catch {}
+        return origPush(samples, sampleRate);
       };
       state.audioTapSource = "pushAudio-wrap";
     }
@@ -1404,9 +1348,75 @@ function stopFallbackStreamMeter() {
   }
 }
 
+/** Runs our Real-Time Forced Alignment Strict Auditor on `session.evidence()` */
+function runStrictEvidencePoll(isFinal: boolean, sourceTag: "strict" | "audio", notifyLive: boolean) {
+  const session = state.session;
+  const auditor = state.strictAuditor;
+  if (!session || !auditor || state.isPriming) return;
+  if (typeof session.evidence !== "function") return;
+
+  try {
+    const rawEv = session.evidence();
+    let heard = extractHeardPhonemes(rawEv);
+    // Filter out any primed phonemes before primeOffsetMs
+    if (state.primeOffsetMs > 0) {
+      heard = heard.filter((h) => h.startMs >= state.primeOffsetMs - 80);
+    }
+
+    if (!isFinal && heard.length === state.lastEvidenceCount) return;
+    if (state.lastEvidenceCount === 0 && heard.length > 0) {
+      logEvent(`Live evidence flowing! First phonemes: [${heard.slice(0, 12).map((h) => h.token).join("")}]`);
+    }
+    state.lastEvidenceCount = heard.length;
+
+    const res = auditor.update(heard, isFinal);
+
+    // Update live heard strip in clean Arabic so user sees immediate acoustic feedback
+    if (res.heardTailRaw && state.listening) {
+      const clean = formatTilawaPhonemes(res.heardTailRaw);
+      if (clean?.arabic) {
+        liveHeardChip.textContent = `👂 ${clean.arabic}`;
+        liveHeardChip.classList.remove("hidden");
+      }
+    }
+
+    // INSTANT REAL-TIME WORD-1 TRACKING (zero waiting for Surah 89 disambiguation!)
+    if (res.currentWord && state.listening && !isFinal) {
+      trackerState.textContent = t().locked;
+      highlightWord(res.currentWord.surah, res.currentWord.ayah, res.currentWord.word, false);
+    }
+
+    // Emit any newly caught strict mistakes (lam tara, 2nd lam yaj'al, kasfin makul, zer/zabar, Makharij!)
+    for (const m of res.newMistakes) {
+      const syntheticEv = {
+        type: "checker",
+        state: "confirmed",
+        errorClass: m.errorClass,
+        confidence: m.confidence,
+        location: { surah: m.surah, ayah: m.ayah, word: m.word },
+        expected: m.expected,
+        observed: m.observed,
+        timeMs: typeof m.timeMs === "number" ? Math.max(0, m.timeMs - state.primeOffsetMs) : undefined
+      };
+      const lvl = m.confidence >= 0.72 ? "confirmed" : "possible";
+      recordMistakeEvent(syntheticEv, sourceTag, lvl, notifyLive);
+    }
+  } catch (err: any) {
+    logEvent(`Strict auditor poll note: ${err?.message || err}`);
+  }
+}
+
+function stopLiveEvidenceTimer() {
+  if (liveEvidenceTimer) {
+    window.clearInterval(liveEvidenceTimer);
+    liveEvidenceTimer = 0;
+  }
+  liveHeardChip.classList.add("hidden");
+}
+
 function recordMistakeEvent(
   ev: any,
-  source: "mic" | "audio" | "audit",
+  source: "mic" | "audio" | "strict",
   level: "confirmed" | "possible" | "resolved",
   notifyLive: boolean
 ) {
@@ -1422,7 +1432,13 @@ function recordMistakeEvent(
   }
 
   const existingList = state.mistakesByKey.get(key) || [];
-  const existingIdx = existingList.findIndex((m) => m.errorClass === errorClass);
+  // Deduplicate dropped_letter & consonant_other on the same word so user doesn't get duplicate cards for the same missing letter
+  const existingIdx = existingList.findIndex(
+    (m) =>
+      m.errorClass === errorClass ||
+      ((m.errorClass === "consonant_other" || m.errorClass === "dropped_letter") &&
+        (errorClass === "consonant_other" || errorClass === "dropped_letter"))
+  );
 
   let isNewOrUpgraded = false;
   let savedRec: RecordedMistake;
@@ -1430,7 +1446,12 @@ function recordMistakeEvent(
   if (existingIdx >= 0) {
     const prev = existingList[existingIdx];
     const rank = { resolved: 0, possible: 1, confirmed: 2 };
-    if (rank[level] > rank[prev.level] || confidence > prev.confidence) {
+    // Prefer specific dropped_letter over generic consonant_other, or higher confirmation rank
+    const preferNew =
+      rank[level] > rank[prev.level] ||
+      (prev.errorClass === "consonant_other" && errorClass === "dropped_letter") ||
+      confidence > prev.confidence;
+    if (preferNew) {
       savedRec = { key, errorClass, level, confidence, event: ev, timeMs: adjustedTimeMs ?? prev.timeMs, source };
       existingList[existingIdx] = savedRec;
       isNewOrUpgraded = rank[level] > rank[prev.level];
@@ -1510,7 +1531,6 @@ function handleCheckerEvent(e: any, source: "mic" | "audio", notifyLive: boolean
   }
 }
 
-/** Finds best candidate matching the user's selected Surah even while tracker is acquiring/ambiguous (e.g. Surah 105 vs 89!) */
 function pickDeclaredSurahCandidate(e: any): WordCoord | null {
   if (state.mode !== "surah" || !state.activeSessionRange) return null;
   const targetSurah = state.activeSessionRange.surah;
@@ -1535,6 +1555,9 @@ function handleLiveEngineEvent(e: any, epoch: number) {
     }
 
     if (e.type === "position") {
+      // Trigger an immediate strict evidence check on every engine position update too
+      if (state.strictAuditor) runStrictEvidencePoll(false, "strict", true);
+
       const s = t();
       const observedWord = normalizeWordCoord(e.observed?.[0]?.word || e.observed?.[0]);
 
@@ -1545,7 +1568,7 @@ function handleLiveEngineEvent(e: any, epoch: number) {
       if (e.state === "locked" && observedWord) {
         if (!state.firstLockedWord) {
           state.firstLockedWord = observedWord;
-          logEvent(`First live lock at ${observedWord.surah}:${observedWord.ayah}:${observedWord.word}`);
+          logEvent(`Tilawa tracker locked at ${observedWord.surah}:${observedWord.ayah}:${observedWord.word}`);
         }
         trackerState.textContent = s.locked;
         if (observedWord.surah !== state.surah) {
@@ -1557,21 +1580,19 @@ function handleLiveEngineEvent(e: any, epoch: number) {
         return;
       }
 
-      // During acquiring or ambiguous (like Surah 105:1 words 1-5 shared with Surah 89:6),
-      // immediately track the open Surah's matching candidate so Word 1..5 follow live!
-      if (e.state === "acquiring" || e.state === "ambiguous") {
-        const surahCand = pickDeclaredSurahCandidate(e);
-        if (surahCand) {
-          trackerState.textContent = s.locked;
-          highlightWord(surahCand.surah, surahCand.ayah, surahCand.word, false);
-        } else {
-          trackerState.textContent = e.state === "ambiguous" ? s.ambiguous : s.acquiring;
+      // If strict forced aligner isn't active (Free mode), fall back to Tilawa's acquiring/ambiguous status
+      if (!state.strictAuditor) {
+        if (e.state === "acquiring" || e.state === "ambiguous") {
+          const surahCand = pickDeclaredSurahCandidate(e);
+          if (surahCand) {
+            trackerState.textContent = s.locked;
+            highlightWord(surahCand.surah, surahCand.ayah, surahCand.word, false);
+          } else {
+            trackerState.textContent = e.state === "ambiguous" ? s.ambiguous : s.acquiring;
+          }
+        } else if (e.state === "lost") {
+          trackerState.textContent = s.lost;
         }
-        return;
-      }
-
-      if (e.state === "lost") {
-        trackerState.textContent = s.lost;
       }
       return;
     }
@@ -1605,10 +1626,10 @@ async function stopAllSessions(disposeEngineOnFault = false, showSummaryAfterMic
   const wasListening = state.listening;
   const prevRange = state.activeSessionRange;
   const wasDrill = state.isSingleAyahDrill;
-  const firstLock = state.firstLockedWord;
 
   state.sessionEpoch += 1;
   state.listening = false;
+  stopLiveEvidenceTimer();
   stopAudioSyncLoop();
   stopFallbackStreamMeter();
 
@@ -1619,9 +1640,14 @@ async function stopAllSessions(disposeEngineOnFault = false, showSummaryAfterMic
   }
 
   const session = state.session;
-  state.session = null;
   if (session) {
     try { await session.end(); } catch (err: any) { logEvent(`session.end note: ${err?.message || err}`); }
+
+    // Run FINAL strict audit on session.evidence() AFTER session.end() (which re-decodes gaps & final words!)
+    if (wasListening && state.strictAuditor) {
+      runStrictEvidencePoll(true, "strict", false);
+    }
+
     try {
       const finalMistakes = typeof session.mistakes === "function" ? session.mistakes() : [];
       if (Array.isArray(finalMistakes)) {
@@ -1634,22 +1660,21 @@ async function stopAllSessions(disposeEngineOnFault = false, showSummaryAfterMic
     try { state.unsubscribe?.(); } catch {}
     state.unsubscribe = null;
     try { session.dispose(); } catch {}
+    state.session = null;
   }
+  state.strictAuditor = null;
 
   if (state.wakeLock) {
     try { await state.wakeLock.release(); } catch {}
     state.wakeLock = null;
   }
 
-  // Finalize tapped mic audio into WAV Blob for "Hear Myself" & opening audit
-  let recordedPcm: Float32Array | null = null;
+  // Finalize clean 16 kHz WAV Blob for crystal-clear "Hear Myself" playback!
   if (wasListening && state.recordedMicSamples > 4000) {
     const encoded = encodePcm16kToWavBlob(state.recordedMicChunks);
-    recordedPcm = encoded.pcm16k;
-    state.lastTakePcm = recordedPcm;
     if (state.lastTakeUrl) URL.revokeObjectURL(state.lastTakeUrl);
     state.lastTakeUrl = URL.createObjectURL(encoded.blob);
-    logEvent(`Saved user voice take (${(recordedPcm.length / 16000).toFixed(1)}s via ${state.audioTapSource})`);
+    logEvent(`Saved user voice take (${(encoded.pcm16k.length / 16000).toFixed(1)}s @ 16kHz via ${state.audioTapSource})`);
   }
   state.recordedMicChunks = [];
   state.recordedMicSamples = 0;
@@ -1662,19 +1687,6 @@ async function stopAllSessions(disposeEngineOnFault = false, showSummaryAfterMic
 
   if (disposeEngineOnFault) {
     await disposeTilawaEngine();
-  }
-
-  // Clean Retroactive Opening Audit if live lock started late (no Basmala!)
-  if (wasListening && !disposeEngineOnFault && prevRange && recordedPcm) {
-    const missedOpening =
-      !firstLock ||
-      firstLock.surah !== prevRange.surah ||
-      firstLock.ayah > prevRange.fromAyah ||
-      (firstLock.ayah === prevRange.fromAyah && firstLock.word > 2);
-
-    if (missedOpening) {
-      await auditSkippedOpeningWords(recordedPcm, prevRange);
-    }
   }
 
   let mastered = false;
@@ -1703,6 +1715,20 @@ function buildSessionPolicy(): any {
   };
 }
 
+function createStrictAuditorForRange(range: { surah: number; fromAyah: number; toAyah: number }): StrictPassageAuditor | null {
+  if (state.ayahs.length === 0) return null;
+  const plainAyahs = state.ayahs.map((a) => ({
+    numberInSurah: a.numberInSurah,
+    plainWords: a.words.map((w) => stripTags(w.html))
+  }));
+  const { words, source } = buildPassageRefWords(range.surah, range.fromAyah, range.toAyah, plainAyahs, state.officialRef);
+  if (words.length === 0) return null;
+  const allowBasmalaStrip = range.surah !== 1 && range.surah !== 9 && range.fromAyah === 1;
+  const auditor = new StrictPassageAuditor(words, source, allowBasmalaStrip, state.sensitivity);
+  logEvent(`StrictAuditor (${source}): ${auditor.describeFirstWords()}`);
+  return auditor;
+}
+
 function createConfiguredSession(tilawa: any, useDeclaredSurah: boolean) {
   const policy = buildSessionPolicy();
   if (useDeclaredSurah) {
@@ -1711,15 +1737,17 @@ function createConfiguredSession(tilawa: any, useDeclaredSurah: boolean) {
     const fromAyah = Math.max(1, Math.min(maxAyah, Number(fromAyahInput.value) || 1));
     const toAyah = Math.max(fromAyah, Math.min(maxAyah, Number(toAyahInput.value) || maxAyah));
     state.activeSessionRange = { surah: state.surah, fromAyah, toAyah };
-    logEvent(`Session: Declared Surah ${state.surah} (${fromAyah}-${toAyah}), pron=${policy.pronunciation}, sens=${state.sensitivity}, minConf=${policy.minConfidence}`);
+    state.strictAuditor = createStrictAuditorForRange(state.activeSessionRange);
+    logEvent(`Session: Declared Surah ${state.surah} (${fromAyah}-${toAyah}), pron=${policy.pronunciation}, sens=${state.sensitivity}`);
     return tilawa.startMemorization({ surah: state.surah, fromAyah, toAyah }, policy);
   }
   state.activeSessionRange = null;
+  state.strictAuditor = null;
   logEvent(`Session: Free Recitation, pron=${policy.pronunciation}, sens=${state.sensitivity}`);
   return tilawa.startFreeRecitation(policy);
 }
 
-// Live Microphone Recitation using Tilawa's native pristine tilawa.listen() pipeline!
+// Live Microphone Recitation Start / Stop
 reciteBtn.addEventListener("click", async () => {
   if (state.busy) return;
   setButtonsBusy(true);
@@ -1741,7 +1769,6 @@ reciteBtn.addEventListener("click", async () => {
     hideStatus();
     liveToast.classList.add("hidden");
 
-    // Capture microphone permission synchronously inside tap gesture
     let prepared: any = null;
     try {
       prepared = prepareMicrophone();
@@ -1766,6 +1793,7 @@ reciteBtn.addEventListener("click", async () => {
     state.recordedMicChunks = [];
     state.recordedMicSamples = 0;
     state.wordsTrackedCount = 0;
+    state.lastEvidenceCount = 0;
     state.firstLockedWord = null;
     state.lastHighlightedKey = "";
     state.primeOffsetMs = 0;
@@ -1783,13 +1811,11 @@ reciteBtn.addEventListener("click", async () => {
       state.session = session;
       state.unsubscribe = typeof unsub === "function" ? unsub : null;
 
-      // Only pre-prime mid-Surah (fromAyah > 1) using Ayah N-1 of the SAME Surah — NEVER Basmala (#1)!
       if (useDeclared && state.activeSessionRange && state.activeSessionRange.fromAyah > 1) {
         trackerState.textContent = t().primingStatus;
         state.primeOffsetMs = await prePrimeSameSurahOnly(session, state.activeSessionRange.surah, state.activeSessionRange.fromAyah);
       }
 
-      // Attach passive audio tap AFTER any pre-priming so recorded take starts at user's voice
       attachPassiveAudioTap(session, epoch);
 
       const listenOpts: any = {
@@ -1804,12 +1830,23 @@ reciteBtn.addEventListener("click", async () => {
       const mic = await engine.listen(session, listenOpts);
       state.mic = mic;
       if (prep?.stream && state.audioTapSource === "none") startFallbackStreamMeter(prep.stream);
+
+      // Real-Time 160ms Forced-Alignment Polling Loop (instant Word-1 tracking & live lam-tara detection!)
+      stopLiveEvidenceTimer();
+      if (state.strictAuditor) {
+        liveEvidenceTimer = window.setInterval(() => {
+          if (state.listening && epoch === state.sessionEpoch) {
+            runStrictEvidencePoll(false, "strict", true);
+          }
+        }, 160);
+      }
     };
 
     try {
       await startAttempt(tilawa, prepared);
     } catch (firstErr: any) {
       state.listening = false;
+      stopLiveEvidenceTimer();
       prepared?.release?.();
       if (firstErr?.reason === "denied" || firstErr?.reason === "insecure-context") throw firstErr;
       logEvent(`First mic start failed (${firstErr?.message || firstErr}), recovering engine...`);
@@ -1819,7 +1856,6 @@ reciteBtn.addEventListener("click", async () => {
       await startAttempt(tilawa, null);
     }
 
-    // Visually cue Word 1 of starting Ayah immediately so user knows focus is ready on Word 1
     if (useDeclared && state.activeSessionRange) {
       const startKey = `${state.activeSessionRange.surah}:${state.activeSessionRange.fromAyah}:1`;
       const startEl = document.querySelector(`[data-w="${startKey}"]`);
@@ -1847,7 +1883,7 @@ reciteBtn.addEventListener("click", async () => {
 });
 
 // =========================================================================
-// UPLOADED AUDIO: 16x HIGH-SPEED LOOKAHEAD SCAN + 0ms INSTANT SYNC
+// UPLOADED AUDIO: 16x LOOKAHEAD SCAN + STRICT PHONEME AUDIT + 0ms SYNC
 // =========================================================================
 
 function findWordAtTimeMs(targetMs: number): TimelinePoint | null {
@@ -2008,6 +2044,7 @@ scanPlayAudioBtn.addEventListener("click", async () => {
     state.audioTimeline = [];
     state.audioScanDurationMs = durationSec * 1000;
     state.audioScannedMs = 0;
+    state.lastEvidenceCount = 0;
     state.lastHighlightedKey = "";
     state.lastToastAudioIdx = -1;
     updateMistakeCounter();
@@ -2059,6 +2096,7 @@ scanPlayAudioBtn.addEventListener("click", async () => {
 
     if (useDeclared && state.activeSessionRange && state.activeSessionRange.fromAyah > 1) {
       primeMs = await prePrimeSameSurahOnly(session, state.activeSessionRange.surah, state.activeSessionRange.fromAyah);
+      state.primeOffsetMs = primeMs;
     }
 
     setButtonsBusy(false);
@@ -2073,10 +2111,47 @@ scanPlayAudioBtn.addEventListener("click", async () => {
       await session.pushAudio(slice, 16000);
       state.audioScannedMs = ((i + slice.length) / 16000) * 1000;
 
+      // Also feed strict auditor incrementally during audio scan so Word 1 timestamps appear immediately!
+      if (useDeclared && state.strictAuditor) {
+        const rawEv = typeof session.evidence === "function" ? session.evidence() : [];
+        let heard = extractHeardPhonemes(rawEv);
+        if (primeMs > 0) heard = heard.filter((h) => h.startMs >= primeMs - 80);
+        const res = state.strictAuditor.update(heard, false);
+        if (res.currentWord) {
+          const prev = state.audioTimeline[state.audioTimeline.length - 1];
+          if (
+            !prev ||
+            prev.word.surah !== res.currentWord.surah ||
+            prev.word.ayah !== res.currentWord.ayah ||
+            prev.word.word !== res.currentWord.word
+          ) {
+            state.audioTimeline.push({ timeMs: Math.max(0, state.audioScannedMs - 250), word: res.currentWord });
+          }
+        }
+        for (const m of res.newMistakes) {
+          recordMistakeEvent(
+            {
+              type: "checker",
+              state: "confirmed",
+              errorClass: m.errorClass,
+              confidence: m.confidence,
+              location: { surah: m.surah, ayah: m.ayah, word: m.word },
+              expected: m.expected,
+              observed: m.observed,
+              timeMs: typeof m.timeMs === "number" ? Math.max(0, m.timeMs - primeMs) : undefined
+            },
+            "audio",
+            m.confidence >= 0.72 ? "confirmed" : "possible",
+            false
+          );
+          scanMistakeCount.textContent = `${t().correctionsLabel} ${totalMistakeCount()}`;
+        }
+      }
+
       const pct = Math.min(100, Math.round((state.audioScannedMs / Math.max(1, state.audioScanDurationMs)) * 100));
       scanProgressFill.style.width = `${pct}%`;
 
-      if (!playbackStarted && (state.audioScannedMs >= 2800 || i + CHUNK >= totalSamples)) {
+      if (!playbackStarted && (state.audioScannedMs >= 2600 || i + CHUNK >= totalSamples)) {
         playbackStarted = true;
         startAudioTimelineSyncLoop();
         localAudioEl.currentTime = 0;
@@ -2091,6 +2166,9 @@ scanPlayAudioBtn.addEventListener("click", async () => {
     if (epoch === state.sessionEpoch && state.scanningAudio) {
       try {
         await session.end();
+        if (useDeclared && state.strictAuditor) {
+          runStrictEvidencePoll(true, "audio", false);
+        }
         const finalMistakes = typeof session.mistakes === "function" ? session.mistakes() : [];
         if (Array.isArray(finalMistakes)) {
           for (const m of finalMistakes) {
@@ -2105,6 +2183,7 @@ scanPlayAudioBtn.addEventListener("click", async () => {
       state.unsubscribe = null;
       try { session.dispose(); } catch {}
       state.session = null;
+      state.strictAuditor = null;
       state.scanningAudio = false;
       stopScanBtn.classList.add("hidden");
       scanProgressFill.style.width = "100%";
@@ -2185,7 +2264,7 @@ $("coachListenBtn").addEventListener("click", () => playSingleGlobalAyah(state.a
 $("coachListenSlowBtn").addEventListener("click", () => playSingleGlobalAyah(state.activeCoachGlobalAyah, 0.8));
 $("coachHearMyselfBtn").addEventListener("click", () => {
   const recs = state.mistakesByKey.get(state.activeCoachKey) || [];
-  const micRec = recs.find((r) => r.source === "mic" || r.source === "audit");
+  const micRec = recs.find((r) => r.source === "mic" || r.source === "strict");
   playMyVoiceClip(micRec?.timeMs);
 });
 $("coachJumpAudioBtn").addEventListener("click", () => {

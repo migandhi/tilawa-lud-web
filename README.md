@@ -1,7 +1,7 @@
-# Tilawa Lisan-ud-Dawat Web (v3.1)
+# Tilawa Lisan-ud-Dawat Web (v4.0)
 
 Offline-capable, on-device Quran recitation, Tajweed, Makharij, and mistake-correction web app in Lisan-ud-Dawat, Gujarati, and English.
 
-- **Fixed First-Ayah Detection & Word-1 Tracking (v3.1):** Uses Tilawa's native `tilawa.listen()` audio pipeline (no Basmala hijacking, no linear resampling distortion), tracks Word 1..5 live even on shared openings like Surah Al-Fil (`105:1` vs `89:6`), uses `next-word` confirmation with high-sensitivity thresholds (`0.25` / `0.45`), and runs a clean opening audit if live lock starts late.
-- **Zero Garbled Phonemes:** Cleanly converts Tilawa's mixed Arabic+Latin `tilawa-hafs-v6-45` phoneme stream into BiDi-isolated pure Arabic (`تَرَ` vs `طَرَ`) and pure Latin (`tara` vs `ṭara`), paired with the exact Mushaf word pill on every mistake card.
-- **10 Qaris + Hovering Player + Fix & Master Studio:** Husary, Minshawi, Alafasy, Abdul Basit, Hudhaify, and more — with side-by-side **Hear Myself** vs **Hear Qari (1.0× / 0.8×)** comparison.
+- **Real-Time Forced-Alignment & Strict Phoneme Auditor (v4.0):** Enables `recordEvidence: true` and runs a banded Prefix DP Forced Aligner directly on Tilawa's live raw phoneme stream (`session.evidence()`), locking onto **Word 1 of Ayah 1** in ~250ms (zero waiting for Surah-89 disambiguation) and catching dropped opening/medial letters (`أَلَمْ → لَمْ`, `كَعَصْفٍ → كَصْفٍ`, `مَّأْكُولٍ → مَاكُولٍ`), short-vowel (`zer/zabar/pesh`) swaps, and Makharij substitutions live and in uploaded audio.
+- **Crystal-Clear Voice Comparison (`🎤 Hear Myself` vs Qari):** Fixed `session.onAudio(pcm16k, startMs)` 16 kHz capture for crisp side-by-side playback against 10 Qaris (Husary, Minshawi, Alafasy, Abdul Basit, etc.) at 1.0× or 0.8× speed.
+- **Complete Tajweed, Makharij & Correction Workflow:** Hovering floating player dock, Fix & Master Drill Studio with auto-mastery, 21 visual Ahkam/Waqf rules, and 4-tab Guide.
