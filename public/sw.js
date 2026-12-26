@@ -1,4 +1,4 @@
-const CACHE = "tilawa-lud-shell-v8";
+const CACHE = "tilawa-lud-shell-v9";
 
 self.addEventListener("install", (e) => {
   self.skipWaiting();

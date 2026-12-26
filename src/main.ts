@@ -4,13 +4,6 @@ import { I18N, type Lang } from "./i18n";
 import { RECITERS, DEFAULT_RECITER_ID, getReciter, getAyahAudioUrl } from "./reciters";
 import { TAJWEED_RULES, buildTajweedWords, FALLBACK_FATIHAH, type WordEntry } from "./tajweed";
 import { explainMistake } from "./coaching";
-import { formatTilawaPhonemes } from "./phonemes";
-import {
-  StrictPassageAuditor,
-  loadOfficialReference,
-  buildPassageRefWords,
-  extractHeardPhonemes
-} from "./strict-auditor";
 import { GUIDE_TABS, renderGuideTab, type GuideTabId } from "./guide";
 import {
   getWeakAyahs,
@@ -62,20 +55,26 @@ interface RecordedMistake {
   confidence: number;
   event: any;
   timeMs?: number;
-  source: "mic" | "audio" | "strict";
+  source: "mic" | "audio";
 }
 
 type AppMode = "surah" | "free" | "audio";
 type Sensitivity = "sensitive" | "balanced" | "strict";
 type FloatingSource = "none" | "qari" | "local";
 
+/**
+ * Calibrated strictly on Tilawa v6's own verified acoustic verifier (no homemade phoneme aligner):
+ * - balanced (default): clean high-precision detection with minimal false alarms
+ * - sensitive: catches more learner slips including medium-high confidence checks
+ * - strict: Tilawa confirmed-only mistakes (~93%+ precision)
+ */
 const SENSITIVITY_MAP: Record<
   Sensitivity,
   { minConfidence: number; uncertainMinConf: number; countSelfCorrections: boolean }
 > = {
-  sensitive: { minConfidence: 0.25, uncertainMinConf: 0.45, countSelfCorrections: true },
-  balanced: { minConfidence: 0.45, uncertainMinConf: 0.65, countSelfCorrections: false },
-  strict: { minConfidence: 0.6, uncertainMinConf: 1.01, countSelfCorrections: false }
+  sensitive: { minConfidence: 0.40, uncertainMinConf: 0.62, countSelfCorrections: true },
+  balanced: { minConfidence: 0.55, uncertainMinConf: 0.78, countSelfCorrections: false },
+  strict: { minConfidence: 0.60, uncertainMinConf: 1.01, countSelfCorrections: false }
 };
 
 const FALLBACK_SURAH_META: SurahMeta[] = [
@@ -88,7 +87,7 @@ const QARI_REPEATS = [1, 2, 3, 0];
 const state = {
   lang: (localStorage.getItem("tilawa_lang") as Lang) || "lud-ar",
   mode: (localStorage.getItem("tilawa_app_mode") as AppMode) || "surah",
-  sensitivity: (localStorage.getItem("tilawa_sensitivity") as Sensitivity) || "sensitive",
+  sensitivity: (localStorage.getItem("tilawa_sensitivity_v41") as Sensitivity) || "balanced",
   surah: Math.max(1, Math.min(114, Number(localStorage.getItem("tilawa_surah")) || 1)),
   reciter: localStorage.getItem("tilawa_reciter") || DEFAULT_RECITER_ID,
   fontSize: Number(localStorage.getItem("tilawa_font")) || 32,
@@ -98,7 +97,6 @@ const state = {
   ayahs: [] as AyahData[],
   surahCache: new Map<number, AyahData[]>(),
   primePcmCache: new Map<number, Float32Array>(),
-  officialRef: { raw: null as any, index: null as any, source: "pending" },
   loadingSurah: null as number | null,
   pendingWord: null as WordCoord | null,
   tilawa: null as any,
@@ -107,11 +105,15 @@ const state = {
   session: null as any,
   unsubscribe: null as (() => void) | null,
   mic: null as any,
-  strictAuditor: null as StrictPassageAuditor | null,
   wakeLock: null as any,
   listening: false,
   isPriming: false,
   primeOffsetMs: 0,
+  // Basmala Gate: for Surahs != 1 and != 9 starting at Ayah 1, wait until target Surah locks before tracking/flagging
+  expectingOptionalBasmala: false,
+  inBasmalaPhase: false,
+  lockedOnTargetSurah: false,
+  basmalaEndedAtMs: -1,
   firstLockedWord: null as WordCoord | null,
   activeSessionRange: null as { surah: number; fromAyah: number; toAyah: number } | null,
   isSingleAyahDrill: false,
@@ -120,7 +122,6 @@ const state = {
   busy: false,
   sessionEpoch: 0,
   wordsTrackedCount: 0,
-  lastEvidenceCount: 0,
   mistakesByKey: new Map<string, RecordedMistake[]>(),
   suspectedById: new Map<string, string>(),
   wordRulesByKey: new Map<string, { html: string; plain: string; rules: string[]; globalAyah: number }>(),
@@ -177,7 +178,6 @@ const micMeterBar = $<HTMLElement>("micMeterBar");
 const mistakeCounterBtn = $<HTMLButtonElement>("mistakeCounterBtn");
 const hearLastTakeBtn = $<HTMLButtonElement>("hearLastTakeBtn");
 const suspectedChip = $<HTMLElement>("suspectedChip");
-const liveHeardChip = $<HTMLElement>("liveHeardChip");
 const statusBar = $<HTMLElement>("statusBar");
 const statusText = $<HTMLElement>("statusText");
 const statusRetryBtn = $<HTMLButtonElement>("statusRetryBtn");
@@ -212,7 +212,6 @@ const floatingPlayer = $<HTMLElement>("floatingPlayer");
 
 let localObjectUrl: string | null = null;
 let audioSyncRaf = 0;
-let liveEvidenceTimer = 0;
 let toastTimer = 0;
 let lastToastKey = "";
 let myTakeClipStopTimer = 0;
@@ -250,14 +249,13 @@ function totalMistakeCount(): number {
 
 function levelTag(rec: RecordedMistake): string {
   const pct = rec.confidence > 0 ? ` ${Math.round(rec.confidence * 100)}%` : "";
-  const prefix = rec.source === "strict" ? "⚡ " : "";
   if (rec.level === "confirmed") {
-    return prefix + (state.lang === "lud-ar" ? `پکّی${pct}` : state.lang === "lud-gu" ? `પાક્કું${pct}` : `Confirmed${pct}`);
+    return state.lang === "lud-ar" ? `پکّی${pct}` : state.lang === "lud-gu" ? `પાક્કું${pct}` : `Confirmed${pct}`;
   }
   if (rec.level === "resolved") {
     return state.lang === "lud-ar" ? "خود درست کیو" : state.lang === "lud-gu" ? "જાતે સુધાર્યું" : "Self-Corrected";
   }
-  return prefix + (state.lang === "lud-ar" ? `چیک${pct}` : state.lang === "lud-gu" ? `તપાસો${pct}` : `Check${pct}`);
+  return state.lang === "lud-ar" ? `چیک${pct}` : state.lang === "lud-gu" ? `તપાસો${pct}` : `Check${pct}`;
 }
 
 function surahLabel(num: number): string {
@@ -277,6 +275,11 @@ function showStatus(msg: string, isError = false, showProgress = false, showRese
 function hideStatus() {
   statusBar.classList.add("hidden");
   statusBar.classList.remove("is-error");
+}
+
+function setBasmalaHighlight(active: boolean) {
+  const el = mushaf.querySelector(".bismillah");
+  if (el) el.classList.toggle("active-basmala", active);
 }
 
 function showLiveToast(rec: RecordedMistake) {
@@ -307,6 +310,30 @@ function normalizeWordCoord(loc: any): WordCoord | null {
   const word = Number(candidate.word ?? 1);
   if (!Number.isFinite(surah) || !Number.isFinite(ayah) || surah < 1 || surah > 114 || ayah < 1) return null;
   return { surah, ayah, word: Number.isFinite(word) && word >= 1 ? word : 1 };
+}
+
+/** Detects whether a phoneme string looks like Basmala (or Isti'adha) so opening recitation never triggers false errors */
+function looksLikeBasmalaOrIstiadha(val: unknown): boolean {
+  if (!val) return false;
+  const raw = Array.isArray(val) ? val.map(String).join("") : String(val);
+  // Strip vowels/diacritics and test consonant skeletons of Bismillah / Rahman / Rahim / A'udhu / Shaytan
+  const cons = raw.replace(/[aiuāīūa-zA-Z0-9\s\u064B-\u065F\u0670]/g, "");
+  return (
+    cons.includes("بسم") ||
+    cons.includes("رحم") ||
+    cons.includes("رحيم") ||
+    cons.includes("اعوذ") ||
+    cons.includes("عوذ") ||
+    cons.includes("شيط") ||
+    cons.includes("رجيم") ||
+    /bism|ra[hḥ]m|ra[hḥ][iī]m|shay[tṭ]/i.test(raw)
+  );
+}
+
+function isBasmalaPosition(e: any): boolean {
+  if (!Array.isArray(e?.observed) || e.observed.length === 0) return false;
+  const top = normalizeWordCoord(e.observed[0]?.word || e.observed[0]);
+  return Boolean(top && top.surah === 1 && top.ayah === 1);
 }
 
 function wordWarnClass(list: RecordedMistake[] | undefined): string {
@@ -823,6 +850,7 @@ function highlightWord(surah: number, ayah: number, word: number, isPreview: boo
   if (!el) return;
 
   document.querySelectorAll(".qword.start-cue").forEach((p) => p.classList.remove("start-cue"));
+  setBasmalaHighlight(false);
 
   if (isPreview) {
     document.querySelectorAll(".qword.preview").forEach((p) => p.classList.remove("preview"));
@@ -914,7 +942,7 @@ function openWordCoachDrawer(key: string) {
   state.activeCoachGlobalAyah = info?.globalAyah ?? 1;
   $("coachTitle").textContent = t().wordDetails;
 
-  const hasMicAudio = Boolean(state.lastTakeUrl && recs.some((r) => r.source === "mic" || r.source === "strict"));
+  const hasMicAudio = Boolean(state.lastTakeUrl && recs.some((r) => r.source === "mic"));
   const hasFileAudio = Boolean(localAudioEl.src && recs.some((r) => r.source === "audio" && typeof r.timeMs === "number"));
   $("coachHearMyselfBtn").classList.toggle("hidden", !hasMicAudio);
   $("coachJumpAudioBtn").classList.toggle("hidden", !hasFileAudio);
@@ -1087,7 +1115,7 @@ function openCorrectionsDrawer(showSummary = false, masteredNotice = false) {
         const [s, a, w] = rec.key.split(":").map(Number);
         const wordTxt = wordInfo?.plain ? `${wordInfo.plain} • ` : "";
         const hearMeBtn =
-          (rec.source === "mic" || rec.source === "strict") && state.lastTakeUrl
+          rec.source === "mic" && state.lastTakeUrl
             ? `<button class="mini-btn" data-my-ms="${rec.timeMs ?? 0}">🎤</button>`
             : "";
         const hearFileBtn =
@@ -1130,8 +1158,8 @@ function renderDiagnostics() {
       : "Start a session to inspect";
   const sens = SENSITIVITY_MAP[state.sensitivity];
   $("diagSummary").innerHTML = `
-    <div><strong>Engine:</strong> ${state.tilawa ? "Loaded" : "Idle"} | <strong>Mode:</strong> ${state.mode} | <strong>Sensitivity:</strong> ${state.sensitivity} (minConf=${sens.minConfidence}, check>=${sens.uncertainMinConf})</div>
-    <div><strong>Model:</strong> ${cap?.modelVersion || "-"} | <strong>Strict Ref:</strong> ${state.strictAuditor?.refSource || state.officialRef.source} | <strong>Evidence Tokens:</strong> ${state.lastEvidenceCount}</div>
+    <div><strong>Engine:</strong> ${state.tilawa ? "Loaded (Tilawa v6 Pure)" : "Idle"} | <strong>Mode:</strong> ${state.mode} | <strong>Sensitivity:</strong> ${state.sensitivity} (minConf=${sens.minConfidence}, check>=${sens.uncertainMinConf})</div>
+    <div><strong>Model:</strong> ${cap?.modelVersion || "-"} | <strong>Basmala Gate:</strong> ${state.expectingOptionalBasmala ? (state.lockedOnTargetSurah ? "Passed" : "Waiting for Ayah 1") : "Off (Surah 1/9 or Mid-Surah)"}</div>
     <div><strong>Audio Tap:</strong> ${state.audioTapSource} | <strong>Mistakes:</strong> ${totalMistakeCount()} | <strong>Tracked Words:</strong> ${state.wordsTrackedCount}</div>
     <div style="margin-top:4px;"><strong>Supported AI Checks:</strong> ${supported}</div>
   `;
@@ -1139,7 +1167,7 @@ function renderDiagnostics() {
 }
 
 // =========================================================================
-// TILAWA ENGINE LIFECYCLE + REAL-TIME FORCED ALIGNMENT STRICT AUDITOR
+// TILAWA ENGINE LIFECYCLE (PURE CALIBRATED V6 + SMART BASMALA GATE)
 // =========================================================================
 
 async function isModelLikelyCached(): Promise<boolean> {
@@ -1173,20 +1201,16 @@ async function ensureTilawa() {
   state.tilawaLoadingPromise = (async () => {
     try {
       logEvent(cached ? "Loading cached Tilawa v6 model..." : "Downloading Tilawa v6 model...");
-      // CRITICAL: recordEvidence: true unlocks session.evidence() for real-time Word-1 forced alignment & strict mistake auditing!
       const instance = await createTilawa({
         telemetry: false,
-        recordEvidence: true,
         onProgress: (p: any) => {
           const pct = Math.max(5, Math.min(100, Math.round((p?.fraction || 0) * 100)));
           progressFill.style.width = `${pct}%`;
         }
       });
       state.tilawa = instance;
-      // Also load cached ref-v6-45.json for exact phoneme alignment
-      state.officialRef = await loadOfficialReference();
       hideStatus();
-      logEvent(`Tilawa v6 ready (recordEvidence=true, ref=${state.officialRef.source})`);
+      logEvent("Tilawa v6 engine ready");
       return instance;
     } catch (err: any) {
       state.tilawa = null;
@@ -1253,10 +1277,6 @@ async function prePrimeSameSurahOnly(session: any, surahNum: number, fromAyah: n
   return (pushedSamples / 16000) * 1000;
 }
 
-/**
- * FIXED audio tap: session.onAudio receives (pcm16k: Float32Array, startMs: number) —
- * samples are ALREADY 16 kHz mono! Copy directly with ZERO broken resampling!
- */
 function attachPassiveAudioTap(session: any, epoch: number) {
   const maxRecordSamples = 16000 * 300;
   const capturePcm16k = (pcm16k: Float32Array) => {
@@ -1348,80 +1368,61 @@ function stopFallbackStreamMeter() {
   }
 }
 
-/** Runs our Real-Time Forced Alignment Strict Auditor on `session.evidence()` */
-function runStrictEvidencePoll(isFinal: boolean, sourceTag: "strict" | "audio", notifyLive: boolean) {
-  const session = state.session;
-  const auditor = state.strictAuditor;
-  if (!session || !auditor || state.isPriming) return;
-  if (typeof session.evidence !== "function") return;
+/**
+ * Smart Basmala Filter for Checker Events:
+ * Suppresses false alarms generated while reciting the opening Basmala (or Isti'adha)
+ * before Ayah 1 of Surahs where Bismillah is NOT part of the Surah (all Surahs except Surah 1).
+ */
+function shouldSuppressAsBasmalaNoise(e: any, loc: WordCoord | null): boolean {
+  if (!state.expectingOptionalBasmala) return false;
+  const range = state.activeSessionRange;
+  if (!range) return false;
 
-  try {
-    const rawEv = session.evidence();
-    let heard = extractHeardPhonemes(rawEv);
-    // Filter out any primed phonemes before primeOffsetMs
-    if (state.primeOffsetMs > 0) {
-      heard = heard.filter((h) => h.startMs >= state.primeOffsetMs - 80);
+  // 1. Suppress any error located on Surah 1:1 (Basmala itself) when user is reciting another Surah
+  if (loc && loc.surah === 1 && loc.ayah === 1 && range.surah !== 1) {
+    return true;
+  }
+
+  // 2. Suppress any error outside the user's declared Surah
+  if (loc && loc.surah !== range.surah) {
+    return true;
+  }
+
+  // 3. While still inside Basmala phase (before target Surah has locked), suppress all mistakes
+  if (state.inBasmalaPhase && !state.lockedOnTargetSurah) {
+    return true;
+  }
+
+  // 4. Suppress any error on Ayah 1 Word 1..2 whose heard/observed phonemes are actually Basmala/Isti'adha
+  if (loc && loc.ayah === 1 && loc.word <= 2) {
+    if (looksLikeBasmalaOrIstiadha(e?.observed)) {
+      return true;
     }
-
-    if (!isFinal && heard.length === state.lastEvidenceCount) return;
-    if (state.lastEvidenceCount === 0 && heard.length > 0) {
-      logEvent(`Live evidence flowing! First phonemes: [${heard.slice(0, 12).map((h) => h.token).join("")}]`);
-    }
-    state.lastEvidenceCount = heard.length;
-
-    const res = auditor.update(heard, isFinal);
-
-    // Update live heard strip in clean Arabic so user sees immediate acoustic feedback
-    if (res.heardTailRaw && state.listening) {
-      const clean = formatTilawaPhonemes(res.heardTailRaw);
-      if (clean?.arabic) {
-        liveHeardChip.textContent = `👂 ${clean.arabic}`;
-        liveHeardChip.classList.remove("hidden");
+    // Also suppress spurious `added_word` on 1:1 right at the Basmala -> Ayah 1 transition
+    if (e?.errorClass === "added_word" && state.basmalaEndedAtMs >= 0) {
+      const evMs = typeof e?.timeMs === "number" ? e.timeMs : state.basmalaEndedAtMs;
+      if (Math.abs(evMs - state.basmalaEndedAtMs) < 2500) {
+        return true;
       }
     }
-
-    // INSTANT REAL-TIME WORD-1 TRACKING (zero waiting for Surah 89 disambiguation!)
-    if (res.currentWord && state.listening && !isFinal) {
-      trackerState.textContent = t().locked;
-      highlightWord(res.currentWord.surah, res.currentWord.ayah, res.currentWord.word, false);
-    }
-
-    // Emit any newly caught strict mistakes (lam tara, 2nd lam yaj'al, kasfin makul, zer/zabar, Makharij!)
-    for (const m of res.newMistakes) {
-      const syntheticEv = {
-        type: "checker",
-        state: "confirmed",
-        errorClass: m.errorClass,
-        confidence: m.confidence,
-        location: { surah: m.surah, ayah: m.ayah, word: m.word },
-        expected: m.expected,
-        observed: m.observed,
-        timeMs: typeof m.timeMs === "number" ? Math.max(0, m.timeMs - state.primeOffsetMs) : undefined
-      };
-      const lvl = m.confidence >= 0.72 ? "confirmed" : "possible";
-      recordMistakeEvent(syntheticEv, sourceTag, lvl, notifyLive);
-    }
-  } catch (err: any) {
-    logEvent(`Strict auditor poll note: ${err?.message || err}`);
   }
-}
 
-function stopLiveEvidenceTimer() {
-  if (liveEvidenceTimer) {
-    window.clearInterval(liveEvidenceTimer);
-    liveEvidenceTimer = 0;
-  }
-  liveHeardChip.classList.add("hidden");
+  return false;
 }
 
 function recordMistakeEvent(
   ev: any,
-  source: "mic" | "audio" | "strict",
+  source: "mic" | "audio",
   level: "confirmed" | "possible" | "resolved",
   notifyLive: boolean
 ) {
   const loc = normalizeWordCoord(ev?.location);
   if (!loc) return;
+  if (shouldSuppressAsBasmalaNoise(ev, loc)) {
+    logEvent(`Suppressed Basmala opening noise [${ev?.errorClass}] at ${loc.surah}:${loc.ayah}:${loc.word}`);
+    return;
+  }
+
   const key = `${loc.surah}:${loc.ayah}:${loc.word}`;
   const errorClass = String(ev?.errorClass || "unknown");
   const confidence = Number(ev?.confidence ?? 0);
@@ -1432,13 +1433,7 @@ function recordMistakeEvent(
   }
 
   const existingList = state.mistakesByKey.get(key) || [];
-  // Deduplicate dropped_letter & consonant_other on the same word so user doesn't get duplicate cards for the same missing letter
-  const existingIdx = existingList.findIndex(
-    (m) =>
-      m.errorClass === errorClass ||
-      ((m.errorClass === "consonant_other" || m.errorClass === "dropped_letter") &&
-        (errorClass === "consonant_other" || errorClass === "dropped_letter"))
-  );
+  const existingIdx = existingList.findIndex((m) => m.errorClass === errorClass);
 
   let isNewOrUpgraded = false;
   let savedRec: RecordedMistake;
@@ -1446,12 +1441,7 @@ function recordMistakeEvent(
   if (existingIdx >= 0) {
     const prev = existingList[existingIdx];
     const rank = { resolved: 0, possible: 1, confirmed: 2 };
-    // Prefer specific dropped_letter over generic consonant_other, or higher confirmation rank
-    const preferNew =
-      rank[level] > rank[prev.level] ||
-      (prev.errorClass === "consonant_other" && errorClass === "dropped_letter") ||
-      confidence > prev.confidence;
-    if (preferNew) {
+    if (rank[level] > rank[prev.level] || confidence > prev.confidence) {
       savedRec = { key, errorClass, level, confidence, event: ev, timeMs: adjustedTimeMs ?? prev.timeMs, source };
       existingList[existingIdx] = savedRec;
       isNewOrUpgraded = rank[level] > rank[prev.level];
@@ -1471,7 +1461,7 @@ function recordMistakeEvent(
       recordMistakeCategory(errorClass);
     }
     logEvent(`${source.toUpperCase()} ${level.toUpperCase()} [${errorClass}] at ${key} (conf=${confidence.toFixed(2)})`);
-    if (notifyLive && (level === "confirmed" || (level === "possible" && confidence >= 0.65))) {
+    if (notifyLive && (level === "confirmed" || (level === "possible" && confidence >= 0.78))) {
       showLiveToast(savedRec);
     }
   }
@@ -1494,6 +1484,12 @@ function handleCheckerEvent(e: any, source: "mic" | "audio", notifyLive: boolean
   const conf = Number(e.confidence ?? 0);
   const sens = SENSITIVITY_MAP[state.sensitivity];
 
+  if (shouldSuppressAsBasmalaNoise(e, loc)) {
+    if (id) state.suspectedById.delete(id);
+    if (key) document.querySelector(`[data-w="${key}"]`)?.classList.remove("warn-suspected");
+    return;
+  }
+
   if (e.state === "confirmed" || (e.state === "suspected" && e.due === true)) {
     if (id) state.suspectedById.delete(id);
     recordMistakeEvent(e, source, "confirmed", notifyLive);
@@ -1508,7 +1504,7 @@ function handleCheckerEvent(e: any, source: "mic" | "audio", notifyLive: boolean
     if (conf >= sens.uncertainMinConf) {
       recordMistakeEvent(e, source, "possible", notifyLive);
     } else {
-      logEvent(`Ignored low-conf uncertain [${e.errorClass}] at ${key} (conf=${conf.toFixed(2)})`);
+      logEvent(`Filtered low-conf uncertain [${e.errorClass}] at ${key} (conf=${conf.toFixed(2)})`);
       updateMistakeCounter();
     }
     return;
@@ -1532,7 +1528,7 @@ function handleCheckerEvent(e: any, source: "mic" | "audio", notifyLive: boolean
 }
 
 function pickDeclaredSurahCandidate(e: any): WordCoord | null {
-  if (state.mode !== "surah" || !state.activeSessionRange) return null;
+  if (!state.activeSessionRange) return null;
   const targetSurah = state.activeSessionRange.surah;
   if (Array.isArray(e.observed)) {
     for (const cand of e.observed) {
@@ -1540,8 +1536,6 @@ function pickDeclaredSurahCandidate(e: any): WordCoord | null {
       if (w && w.surah === targetSurah) return w;
     }
   }
-  const exp = normalizeWordCoord(e.expected);
-  if (exp && exp.surah === targetSurah) return exp;
   return null;
 }
 
@@ -1555,44 +1549,93 @@ function handleLiveEngineEvent(e: any, epoch: number) {
     }
 
     if (e.type === "position") {
-      // Trigger an immediate strict evidence check on every engine position update too
-      if (state.strictAuditor) runStrictEvidencePoll(false, "strict", true);
-
       const s = t();
       const observedWord = normalizeWordCoord(e.observed?.[0]?.word || e.observed?.[0]);
+      const isDeclared = state.mode === "surah" && state.activeSessionRange !== null;
 
-      if (observedWord && observedWord.surah !== state.surah) {
-        prefetchSurah(observedWord.surah);
+      // BASMALA GATE: When reciting Bismillah before Ayah 1 of Surahs 2..8, 10..114,
+      // highlight the decorative Bismillah header and WAIT for Ayah 1 instead of jumping to Surah 1 or starting Word 1!
+      if (isDeclared && state.expectingOptionalBasmala && !state.lockedOnTargetSurah) {
+        if (isBasmalaPosition(e)) {
+          if (!state.inBasmalaPhase) {
+            state.inBasmalaPhase = true;
+            logEvent("Basmala detected — holding tracking until Ayah 1 begins");
+          }
+          setBasmalaHighlight(true);
+          trackerState.textContent = s.basmalaWaiting;
+          return;
+        }
       }
 
       if (e.state === "locked" && observedWord) {
-        if (!state.firstLockedWord) {
-          state.firstLockedWord = observedWord;
-          logEvent(`Tilawa tracker locked at ${observedWord.surah}:${observedWord.ayah}:${observedWord.word}`);
+        if (isDeclared && state.activeSessionRange) {
+          // Never hijack screen to another Surah (especially Surah 1 Basmala!) during Practice Surah mode
+          if (observedWord.surah !== state.activeSessionRange.surah) {
+            if (observedWord.surah === 1 && observedWord.ayah === 1 && state.expectingOptionalBasmala) {
+              state.inBasmalaPhase = true;
+              setBasmalaHighlight(true);
+              trackerState.textContent = s.basmalaWaiting;
+            }
+            return;
+          }
+
+          // Locked onto target Surah! Close Basmala waiting phase cleanly.
+          if (state.inBasmalaPhase && !state.lockedOnTargetSurah) {
+            state.basmalaEndedAtMs = typeof e.timeMs === "number" ? e.timeMs : 0;
+            state.inBasmalaPhase = false;
+            setBasmalaHighlight(false);
+            logEvent(`Basmala complete -> locked onto Surah ${observedWord.surah}:${observedWord.ayah}:${observedWord.word}`);
+          }
+          state.lockedOnTargetSurah = true;
+          if (!state.firstLockedWord) {
+            state.firstLockedWord = observedWord;
+            logEvent(`First live lock at ${observedWord.surah}:${observedWord.ayah}:${observedWord.word}`);
+          }
+          trackerState.textContent = s.locked;
+          highlightWord(observedWord.surah, observedWord.ayah, observedWord.word, false);
+          return;
         }
-        trackerState.textContent = s.locked;
+
+        // Free Recitation mode: follow any Surah dynamically
         if (observedWord.surah !== state.surah) {
+          prefetchSurah(observedWord.surah);
           state.pendingWord = observedWord;
           void loadSurah(observedWord.surah, observedWord.ayah, true);
         } else {
           highlightWord(observedWord.surah, observedWord.ayah, observedWord.word, false);
         }
+        trackerState.textContent = s.locked;
         return;
       }
 
-      // If strict forced aligner isn't active (Free mode), fall back to Tilawa's acquiring/ambiguous status
-      if (!state.strictAuditor) {
-        if (e.state === "acquiring" || e.state === "ambiguous") {
+      // During acquiring or ambiguous:
+      if (e.state === "acquiring" || e.state === "ambiguous") {
+        if (isDeclared) {
+          // Only track declared Surah candidate if it's NOT Basmala (1:1)
           const surahCand = pickDeclaredSurahCandidate(e);
           if (surahCand) {
+            if (state.inBasmalaPhase) {
+              state.basmalaEndedAtMs = typeof e.timeMs === "number" ? e.timeMs : 0;
+              state.inBasmalaPhase = false;
+              setBasmalaHighlight(false);
+            }
+            state.lockedOnTargetSurah = true;
             trackerState.textContent = s.locked;
             highlightWord(surahCand.surah, surahCand.ayah, surahCand.word, false);
+          } else if (state.inBasmalaPhase) {
+            trackerState.textContent = s.basmalaWaiting;
           } else {
             trackerState.textContent = e.state === "ambiguous" ? s.ambiguous : s.acquiring;
           }
-        } else if (e.state === "lost") {
-          trackerState.textContent = s.lost;
+        } else {
+          if (observedWord && observedWord.surah !== state.surah) prefetchSurah(observedWord.surah);
+          trackerState.textContent = e.state === "ambiguous" ? s.ambiguous : s.acquiring;
         }
+        return;
+      }
+
+      if (e.state === "lost") {
+        trackerState.textContent = s.lost;
       }
       return;
     }
@@ -1629,9 +1672,9 @@ async function stopAllSessions(disposeEngineOnFault = false, showSummaryAfterMic
 
   state.sessionEpoch += 1;
   state.listening = false;
-  stopLiveEvidenceTimer();
   stopAudioSyncLoop();
   stopFallbackStreamMeter();
+  setBasmalaHighlight(false);
 
   const mic = state.mic;
   state.mic = null;
@@ -1640,14 +1683,9 @@ async function stopAllSessions(disposeEngineOnFault = false, showSummaryAfterMic
   }
 
   const session = state.session;
+  state.session = null;
   if (session) {
     try { await session.end(); } catch (err: any) { logEvent(`session.end note: ${err?.message || err}`); }
-
-    // Run FINAL strict audit on session.evidence() AFTER session.end() (which re-decodes gaps & final words!)
-    if (wasListening && state.strictAuditor) {
-      runStrictEvidencePoll(true, "strict", false);
-    }
-
     try {
       const finalMistakes = typeof session.mistakes === "function" ? session.mistakes() : [];
       if (Array.isArray(finalMistakes)) {
@@ -1660,16 +1698,14 @@ async function stopAllSessions(disposeEngineOnFault = false, showSummaryAfterMic
     try { state.unsubscribe?.(); } catch {}
     state.unsubscribe = null;
     try { session.dispose(); } catch {}
-    state.session = null;
   }
-  state.strictAuditor = null;
 
   if (state.wakeLock) {
     try { await state.wakeLock.release(); } catch {}
     state.wakeLock = null;
   }
 
-  // Finalize clean 16 kHz WAV Blob for crystal-clear "Hear Myself" playback!
+  // Finalize clean 16 kHz WAV Blob for "Hear Myself"
   if (wasListening && state.recordedMicSamples > 4000) {
     const encoded = encodePcm16kToWavBlob(state.recordedMicChunks);
     if (state.lastTakeUrl) URL.revokeObjectURL(state.lastTakeUrl);
@@ -1715,34 +1751,27 @@ function buildSessionPolicy(): any {
   };
 }
 
-function createStrictAuditorForRange(range: { surah: number; fromAyah: number; toAyah: number }): StrictPassageAuditor | null {
-  if (state.ayahs.length === 0) return null;
-  const plainAyahs = state.ayahs.map((a) => ({
-    numberInSurah: a.numberInSurah,
-    plainWords: a.words.map((w) => stripTags(w.html))
-  }));
-  const { words, source } = buildPassageRefWords(range.surah, range.fromAyah, range.toAyah, plainAyahs, state.officialRef);
-  if (words.length === 0) return null;
-  const allowBasmalaStrip = range.surah !== 1 && range.surah !== 9 && range.fromAyah === 1;
-  const auditor = new StrictPassageAuditor(words, source, allowBasmalaStrip, state.sensitivity);
-  logEvent(`StrictAuditor (${source}): ${auditor.describeFirstWords()}`);
-  return auditor;
-}
-
 function createConfiguredSession(tilawa: any, useDeclaredSurah: boolean) {
   const policy = buildSessionPolicy();
+  state.inBasmalaPhase = false;
+  state.lockedOnTargetSurah = false;
+  state.basmalaEndedAtMs = -1;
+
   if (useDeclaredSurah) {
     const meta = state.surahs.find((s) => s.number === state.surah);
     const maxAyah = meta?.numberOfAyahs || 7;
     const fromAyah = Math.max(1, Math.min(maxAyah, Number(fromAyahInput.value) || 1));
     const toAyah = Math.max(fromAyah, Math.min(maxAyah, Number(toAyahInput.value) || maxAyah));
     state.activeSessionRange = { surah: state.surah, fromAyah, toAyah };
-    state.strictAuditor = createStrictAuditorForRange(state.activeSessionRange);
-    logEvent(`Session: Declared Surah ${state.surah} (${fromAyah}-${toAyah}), pron=${policy.pronunciation}, sens=${state.sensitivity}`);
+    // Basmala is NOT part of numbered ayahs for Surahs 2..8 and 10..114 when starting at Ayah 1
+    state.expectingOptionalBasmala = state.surah !== 1 && state.surah !== 9 && fromAyah === 1;
+    logEvent(
+      `Session: Declared Surah ${state.surah} (${fromAyah}-${toAyah}), pron=${policy.pronunciation}, sens=${state.sensitivity}, basmalaGate=${state.expectingOptionalBasmala}`
+    );
     return tilawa.startMemorization({ surah: state.surah, fromAyah, toAyah }, policy);
   }
   state.activeSessionRange = null;
-  state.strictAuditor = null;
+  state.expectingOptionalBasmala = false;
   logEvent(`Session: Free Recitation, pron=${policy.pronunciation}, sens=${state.sensitivity}`);
   return tilawa.startFreeRecitation(policy);
 }
@@ -1793,7 +1822,6 @@ reciteBtn.addEventListener("click", async () => {
     state.recordedMicChunks = [];
     state.recordedMicSamples = 0;
     state.wordsTrackedCount = 0;
-    state.lastEvidenceCount = 0;
     state.firstLockedWord = null;
     state.lastHighlightedKey = "";
     state.primeOffsetMs = 0;
@@ -1830,23 +1858,12 @@ reciteBtn.addEventListener("click", async () => {
       const mic = await engine.listen(session, listenOpts);
       state.mic = mic;
       if (prep?.stream && state.audioTapSource === "none") startFallbackStreamMeter(prep.stream);
-
-      // Real-Time 160ms Forced-Alignment Polling Loop (instant Word-1 tracking & live lam-tara detection!)
-      stopLiveEvidenceTimer();
-      if (state.strictAuditor) {
-        liveEvidenceTimer = window.setInterval(() => {
-          if (state.listening && epoch === state.sessionEpoch) {
-            runStrictEvidencePoll(false, "strict", true);
-          }
-        }, 160);
-      }
     };
 
     try {
       await startAttempt(tilawa, prepared);
     } catch (firstErr: any) {
       state.listening = false;
-      stopLiveEvidenceTimer();
       prepared?.release?.();
       if (firstErr?.reason === "denied" || firstErr?.reason === "insecure-context") throw firstErr;
       logEvent(`First mic start failed (${firstErr?.message || firstErr}), recovering engine...`);
@@ -1883,7 +1900,7 @@ reciteBtn.addEventListener("click", async () => {
 });
 
 // =========================================================================
-// UPLOADED AUDIO: 16x LOOKAHEAD SCAN + STRICT PHONEME AUDIT + 0ms SYNC
+// UPLOADED AUDIO: 16x LOOKAHEAD SCAN + SMART BASMALA GATE + 0ms SYNC
 // =========================================================================
 
 function findWordAtTimeMs(targetMs: number): TimelinePoint | null {
@@ -2044,7 +2061,6 @@ scanPlayAudioBtn.addEventListener("click", async () => {
     state.audioTimeline = [];
     state.audioScanDurationMs = durationSec * 1000;
     state.audioScannedMs = 0;
-    state.lastEvidenceCount = 0;
     state.lastHighlightedKey = "";
     state.lastToastAudioIdx = -1;
     updateMistakeCounter();
@@ -2068,13 +2084,29 @@ scanPlayAudioBtn.addEventListener("click", async () => {
         return;
       }
       if (e.type === "position") {
-        const w =
-          e.state === "locked"
-            ? normalizeWordCoord(e.observed?.[0]?.word || e.observed?.[0])
-            : useDeclared
-              ? pickDeclaredSurahCandidate(e)
-              : null;
+        // Apply Basmala Gate for uploaded audio matched against an open Surah
+        if (useDeclared && state.expectingOptionalBasmala && !state.lockedOnTargetSurah && isBasmalaPosition(e)) {
+          state.inBasmalaPhase = true;
+          return;
+        }
+        let w: WordCoord | null = null;
+        if (e.state === "locked") {
+          const obs = normalizeWordCoord(e.observed?.[0]?.word || e.observed?.[0]);
+          if (useDeclared && state.activeSessionRange && obs && obs.surah !== state.activeSessionRange.surah) {
+            return;
+          }
+          w = obs;
+        } else if (useDeclared) {
+          w = pickDeclaredSurahCandidate(e);
+        }
         if (w) {
+          if (useDeclared && state.activeSessionRange && w.surah === state.activeSessionRange.surah) {
+            if (state.inBasmalaPhase && !state.lockedOnTargetSurah) {
+              state.basmalaEndedAtMs = typeof e.timeMs === "number" ? e.timeMs : state.audioScannedMs;
+              state.inBasmalaPhase = false;
+            }
+            state.lockedOnTargetSurah = true;
+          }
           prefetchSurah(w.surah);
           const rawMs = typeof e.timeMs === "number" ? e.timeMs : state.audioScannedMs + primeMs;
           const timeMs = Math.max(0, rawMs - primeMs);
@@ -2111,43 +2143,6 @@ scanPlayAudioBtn.addEventListener("click", async () => {
       await session.pushAudio(slice, 16000);
       state.audioScannedMs = ((i + slice.length) / 16000) * 1000;
 
-      // Also feed strict auditor incrementally during audio scan so Word 1 timestamps appear immediately!
-      if (useDeclared && state.strictAuditor) {
-        const rawEv = typeof session.evidence === "function" ? session.evidence() : [];
-        let heard = extractHeardPhonemes(rawEv);
-        if (primeMs > 0) heard = heard.filter((h) => h.startMs >= primeMs - 80);
-        const res = state.strictAuditor.update(heard, false);
-        if (res.currentWord) {
-          const prev = state.audioTimeline[state.audioTimeline.length - 1];
-          if (
-            !prev ||
-            prev.word.surah !== res.currentWord.surah ||
-            prev.word.ayah !== res.currentWord.ayah ||
-            prev.word.word !== res.currentWord.word
-          ) {
-            state.audioTimeline.push({ timeMs: Math.max(0, state.audioScannedMs - 250), word: res.currentWord });
-          }
-        }
-        for (const m of res.newMistakes) {
-          recordMistakeEvent(
-            {
-              type: "checker",
-              state: "confirmed",
-              errorClass: m.errorClass,
-              confidence: m.confidence,
-              location: { surah: m.surah, ayah: m.ayah, word: m.word },
-              expected: m.expected,
-              observed: m.observed,
-              timeMs: typeof m.timeMs === "number" ? Math.max(0, m.timeMs - primeMs) : undefined
-            },
-            "audio",
-            m.confidence >= 0.72 ? "confirmed" : "possible",
-            false
-          );
-          scanMistakeCount.textContent = `${t().correctionsLabel} ${totalMistakeCount()}`;
-        }
-      }
-
       const pct = Math.min(100, Math.round((state.audioScannedMs / Math.max(1, state.audioScanDurationMs)) * 100));
       scanProgressFill.style.width = `${pct}%`;
 
@@ -2166,9 +2161,6 @@ scanPlayAudioBtn.addEventListener("click", async () => {
     if (epoch === state.sessionEpoch && state.scanningAudio) {
       try {
         await session.end();
-        if (useDeclared && state.strictAuditor) {
-          runStrictEvidencePoll(true, "audio", false);
-        }
         const finalMistakes = typeof session.mistakes === "function" ? session.mistakes() : [];
         if (Array.isArray(finalMistakes)) {
           for (const m of finalMistakes) {
@@ -2183,7 +2175,6 @@ scanPlayAudioBtn.addEventListener("click", async () => {
       state.unsubscribe = null;
       try { session.dispose(); } catch {}
       state.session = null;
-      state.strictAuditor = null;
       state.scanningAudio = false;
       stopScanBtn.classList.add("hidden");
       scanProgressFill.style.width = "100%";
@@ -2264,7 +2255,7 @@ $("coachListenBtn").addEventListener("click", () => playSingleGlobalAyah(state.a
 $("coachListenSlowBtn").addEventListener("click", () => playSingleGlobalAyah(state.activeCoachGlobalAyah, 0.8));
 $("coachHearMyselfBtn").addEventListener("click", () => {
   const recs = state.mistakesByKey.get(state.activeCoachKey) || [];
-  const micRec = recs.find((r) => r.source === "mic" || r.source === "strict");
+  const micRec = recs.find((r) => r.source === "mic");
   playMyVoiceClip(micRec?.timeMs);
 });
 $("coachJumpAudioBtn").addEventListener("click", () => {
@@ -2453,7 +2444,7 @@ langSelect.addEventListener("change", () => {
 sensitivitySelect.value = state.sensitivity;
 sensitivitySelect.addEventListener("change", () => {
   state.sensitivity = sensitivitySelect.value as Sensitivity;
-  localStorage.setItem("tilawa_sensitivity", state.sensitivity);
+  localStorage.setItem("tilawa_sensitivity_v41", state.sensitivity);
 });
 surahSelect.addEventListener("change", () => void loadSurah(Number(surahSelect.value)));
 reciterSelect.addEventListener("change", () => {

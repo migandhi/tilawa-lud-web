@@ -83,6 +83,7 @@ export interface Strings {
   heardLbl: string;
   wordLbl: string;
   reciteFromStart: string;
+  basmalaWaiting: string;
 }
 
 export const I18N: Record<Lang, Strings> = {
@@ -168,7 +169,8 @@ export const I18N: Record<Lang, Strings> = {
     expectedLbl: "صحیح:",
     heardLbl: "سُنایو:",
     wordLbl: "لفظ:",
-    reciteFromStart: "🟢 مائیک چالو چھے — پہلا لفظ سی صاف پڑھو"
+    reciteFromStart: "🟢 مائیک چالو چھے — پہلا لفظ سی صاف پڑھو",
+    basmalaWaiting: "✨ بسم اللہ سُنائی — پہلی آیت نو انتظار چھے..."
   },
   "lud-gu": {
     dir: "ltr",
@@ -252,7 +254,8 @@ export const I18N: Record<Lang, Strings> = {
     expectedLbl: "સાચું:",
     heardLbl: "સંભળાયું:",
     wordLbl: "શબ્દ:",
-    reciteFromStart: "🟢 માઇક ચાલુ છે — પહેલા શબ્દથી સ્પષ્ટ વાંચો"
+    reciteFromStart: "🟢 માઇક ચાલુ છે — પહેલા શબ્દથી સ્પષ્ટ વાંચો",
+    basmalaWaiting: "✨ બિસ્મિલ્લાહ સંભળાયું — પહેલી આયતની રાહ..."
   },
   en: {
     dir: "ltr",
@@ -336,6 +339,7 @@ export const I18N: Record<Lang, Strings> = {
     expectedLbl: "Expected:",
     heardLbl: "Heard:",
     wordLbl: "Word:",
-    reciteFromStart: "🟢 Mic Live — Recite clearly from Word 1"
+    reciteFromStart: "🟢 Mic Live — Recite clearly from Word 1",
+    basmalaWaiting: "✨ Basmala heard — waiting for Ayah 1..."
   }
 };
